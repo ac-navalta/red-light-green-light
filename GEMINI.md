@@ -20,6 +20,6 @@ You are the lead research software engineer for the undergraduate thesis **Green
 - **Dual SUMO Backend:** Abstract TraCI calls behind a clean backend adapter supporting `traci` (visual debugging in `sumo-gui`) and `libsumo` (headless batch execution via `USE_LIBSUMO=1`).
 
 ## 3. Milestone Execution Discipline
-- Read `docs/research_blueprint.md` before writing plans or code.
+- Read `docs/research-blueprint.md` before writing plans or code.
 - Work strictly **one milestone at a time** (M1 -> M2 -> M3 -> M4 -> M5).
 - Always pause for human review after generating an Implementation Plan artifact and after completing each milestone's Verification Walkthrough artifact. Do not advance to the next milestone until explicitly approved.

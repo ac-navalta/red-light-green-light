@@ -1,0 +1,39 @@
+# Python & Virtual Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Raw SUMO simulation outputs (keep programmatically generated summary CSVs/plots as needed)
+results/raw/
+results/pilot_raw/
+results/sensitivity_raw/
+results/factorial_raw/
+*.tripinfo.xml
+*.personinfo.xml
+*.queue.xml
+*.emission.xml
+*.stat.xml
+
+# All raw/derived SUMO telemetry under results/ is regenerated programmatically from code
+results/**/*.xml
+results/**/*.xml.gz
+results/**/*.csv
+results/**/*.json
+results/**/*.log
+!results/.gitkeep
+
+# SUMO E2 detector runtime output (rewritten on every run; referenced by networks/*/e2.add.xml)
+networks/**/e2_output.xml
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
