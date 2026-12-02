@@ -109,11 +109,14 @@ INPUT:
     queue_counts[1..P]: Detected upstream queue counts C_r (from V2X + fixed E2 fallback)
     down_occ[1..P]   : Downstream receiving link E2 occupancy ratios in [0.0, 1.0]
     r_cs             : Worst-case context-switch clearance Y + AR at junction j (seconds)
+    latched_j        : Persistent set of EV IDs whose IRQ at junction j is latched (R1)
     cfg              : KernelConfig (L_veh=5.0, MG=2.5, S_kin=6.0, l_1=2.0, s_0=1900, tau_V2X, theta_spill)
 OUTPUT:
-    local_irqs       : List of EVInterruptRequest triggered at junction j
+    local_irqs       : List of EVInterruptRequest triggered or latched at junction j
     cascade_irqs     : Map {junction_{j+1} -> PreFlushRequest} for downstream spillback relief
 
+0:  // R1 stop-line latch: prune EVs that cleared the stop line (d_stop < 0) or are no longer reported
+0a: latched_j <- latched_j INTERSECT {e.id FOR e IN ev_list WHERE e.d_stop >= 0}
 1:  local_irqs <- []
 2:  cascade_irqs <- {}
 3:  FOR EACH e IN ev_list DO
@@ -130,7 +133,7 @@ OUTPUT:
 14:     ET_star <- max(ET_kin, ET_HCM)
 15:     v_eff <- max(e.evs, cfg.min_ev_speed_floor)
 16:     DD_star <- ET_star * v_eff + cfg.tau_V2X * v_eff
-17:     IF e.d_stop <= DD_star THEN
+17:     IF e.d_stop >= 0 AND (e.d_stop <= DD_star OR e.id IN latched_j) THEN
 18:         eta_stop <- e.d_stop / v_eff
 19:         occ_next <- down_occ[e.route_r]
 20:         is_locked <- (cfg.enable_spillback_gate AND occ_next >= cfg.theta_lock)
@@ -143,8 +146,11 @@ OUTPUT:
 27:         END IF
 28:     END IF
 29: END FOR
+29a: latched_j <- latched_j UNION {req.ev_id FOR req IN local_irqs}
 30: RETURN (local_irqs, cascade_irqs)
 ```
+
+**R1 — Edge-Triggered, Level-Held IRQ (stop-line latch).** `DD*` is an *edge trigger*: it decides **when** an EV's IRQ is raised. Once raised, the IRQ is *level-held* until the EV clears the stop line ($d_{\text{stop}} < 0$) or is no longer reported for junction $j$, matching the FSM transition `EV_PREEMPT_ISR → DEBT_RECOVERY / NORMAL_GREEDY : All EVs cleared stop-line` (Section 2) and the successor-ISR lock (Routine 2, Rule 3). Without the latch, $C$ (the E2 jam count) drops to $0$ as soon as the queue ahead of the EV starts discharging. $DD^*$ then collapses to $r_{cs} \cdot EVS$ (about $94\text{ m}$ on Testbed A) while the EV is still behind the moving platoon, and the ISR is released prematurely. The post-ISR debt re-evaluation can then divert the junction to the cross street and force the re-triggered ISR to wait a full $G_{\min}$ + pedestrian clearance + $Y + AR$ cycle (M3 diagnostic, Testbed A `vc_082/burst_3ev/ped_los_e/seed 42`). `latched_j` is the **union** of every EV that has entered $DD^*$ at $j$, not only the arbiter winner, so a preempted Tier-2 EV remains latched as the successor ISR. The latch adds $\mathcal{O}(K_{\text{EV}})$ set operations per step and leaves Theorem 2 unchanged.
 
 ---
 

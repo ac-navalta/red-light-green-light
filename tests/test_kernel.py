@@ -355,6 +355,112 @@ def test_mixed_criticality_multi_ev_arbiter_and_successor_isr() -> None:
     assert out_next.active_ev_id == "ev_t2"
 
 
+_EV_CRUISE_MPS = 16.67  # base.py cruise floor (1.5 x 11.11 m/s posted speed)
+
+
+def _canonical_tel(queue_by_route: dict[int, int], default_q: int = 3) -> dict[int, ApproachTelemetry]:
+    return {
+        r: ApproachTelemetry.from_counts(r, queued_vehicles=queue_by_route.get(r, default_q))
+        for r in range(16)
+    }
+
+
+def test_r1_lookahead_latched_ev_keeps_irq_outside_dd_star() -> None:
+    """R1: a latched EV keeps its IRQ when DD* shrinks; unlatched or crossed EVs do not."""
+    tel = _canonical_tel({13: 0})
+    ev = ApproachingEV("ev_a", route_id=13, distance_to_stop_m=250.0, speed_mps=_EV_CRUISE_MPS)
+    env = compute_lookahead_envelope(queued_vehicles=0, ev_speed_mps=_EV_CRUISE_MPS, r_cs_s=5.0)
+    assert ev.distance_to_stop_m > env.dd_star_m  # Outside DD* once the queue has discharged
+
+    unlatched, _ = evaluate_lookahead_and_spillback("J", [ev], tel, r_cs_s=5.0)
+    assert unlatched == []
+
+    latched, _ = evaluate_lookahead_and_spillback("J", [ev], tel, r_cs_s=5.0, latched_ev_ids={"ev_a"})
+    assert [irq.ev_id for irq in latched] == ["ev_a"]
+
+    crossed = ApproachingEV("ev_a", route_id=13, distance_to_stop_m=-1.0, speed_mps=_EV_CRUISE_MPS)
+    after, _ = evaluate_lookahead_and_spillback("J", [crossed], tel, r_cs_s=5.0, latched_ev_ids={"ev_a"})
+    assert after == []
+
+
+def test_r1_kernel_irq_latched_until_stop_line_clearance() -> None:
+    """R1: ISR persists after the queue (and DD*) collapses, and releases only at stop-line clearance."""
+    kernel = GreenWaveKernel(tls_id="J0", initial_phase_id=0)
+    t = 0.0
+
+    # Edge trigger: 10 queued vehicles ahead of the EV -> DD* ~ 428 m > 300 m
+    out = kernel.step(
+        sim_time=t,
+        dt=1.0,
+        telemetry_by_route=_canonical_tel({13: 10}),
+        approaching_evs=[ApproachingEV("ev_a", 13, 300.0, _EV_CRUISE_MPS)],
+    )
+    assert out.mode == KernelMode.EV_PREEMPT_ISR
+    assert out.requested_phase_id == 2
+    trigger_time = out.irq_trigger_time
+
+    # Queue ahead starts moving: E2 jam count -> 0, DD* collapses to ~78.5 m while the EV is
+    # still 250-110 m upstream behind discharging traffic; cross-street demand builds.
+    discharged = _canonical_tel({13: 0, 1: 12, 9: 12})
+    for dist in range(250, 100, -10):
+        t += 1.0
+        out = kernel.step(
+            sim_time=t,
+            dt=1.0,
+            telemetry_by_route=discharged,
+            approaching_evs=[ApproachingEV("ev_a", 13, float(dist), _EV_CRUISE_MPS)],
+        )
+        assert out.mode == KernelMode.EV_PREEMPT_ISR, f"ISR dropped with EV {dist} m upstream"
+        assert out.requested_phase_id == 2
+        assert out.irq_trigger_time == trigger_time  # Same continuous ISR, no re-trigger
+        assert out.ev_clear_time is None
+    assert kernel.latched_irq_ev_ids == frozenset({"ev_a"})
+
+    # EV clears the stop line -> ISR released exactly once, latch pruned
+    t += 1.0
+    out = kernel.step(
+        sim_time=t,
+        dt=1.0,
+        telemetry_by_route=discharged,
+        approaching_evs=[ApproachingEV("ev_a", 13, -2.0, _EV_CRUISE_MPS)],
+    )
+    assert out.mode != KernelMode.EV_PREEMPT_ISR
+    assert out.ev_clear_time == t
+    assert kernel.latched_irq_ev_ids == frozenset()
+
+
+def test_r1_multi_ev_union_latch_keeps_tier2_successor() -> None:
+    """R1: every EV that entered DD* stays latched, so a preempted Tier-2 EV remains the successor ISR."""
+    kernel = GreenWaveKernel(tls_id="J0", initial_phase_id=0)
+    t1 = lambda d: ApproachingEV("ev_t1", 13, d, _EV_CRUISE_MPS, CriticalityTier.TIER_1_LIFE_SAFETY)  # noqa: E731
+    t2 = lambda d: ApproachingEV("ev_t2", 1, d, _EV_CRUISE_MPS, CriticalityTier.TIER_2_SECONDARY)  # noqa: E731
+
+    out = kernel.step(0.0, 1.0, _canonical_tel({13: 10, 1: 10}), approaching_evs=[t1(300.0), t2(320.0)])
+    assert out.mode == KernelMode.EV_PREEMPT_ISR
+    assert out.active_ev_id == "ev_t1"
+    assert out.successor_ev_ids == ("ev_t2",)
+    assert kernel.latched_irq_ev_ids == frozenset({"ev_t1", "ev_t2"})
+
+    # Both queues discharge: both EVs now lie outside DD* (~78.5 m) but remain latched
+    tel0 = _canonical_tel({13: 0, 1: 0})
+    out = kernel.step(1.0, 1.0, tel0, approaching_evs=[t1(200.0), t2(300.0)])
+    assert out.mode == KernelMode.EV_PREEMPT_ISR
+    assert out.active_ev_id == "ev_t1"
+    assert out.successor_ev_ids == ("ev_t2",)
+
+    # Tier-1 clears -> ISR continues directly for the latched Tier-2 successor (still > DD* away)
+    out = kernel.step(2.0, 1.0, tel0, approaching_evs=[t1(-1.0), t2(280.0)])
+    assert out.mode == KernelMode.EV_PREEMPT_ISR
+    assert out.active_ev_id == "ev_t2"
+    assert out.requested_phase_id == 0
+    assert kernel.latched_irq_ev_ids == frozenset({"ev_t2"})
+
+    # Tier-2 no longer reported (cleared) -> ISR released
+    out = kernel.step(3.0, 1.0, tel0, approaching_evs=[])
+    assert out.mode != KernelMode.EV_PREEMPT_ISR
+    assert kernel.latched_irq_ev_ids == frozenset()
+
+
 @pytest.mark.parametrize(
     ("beta", "expected_m_max"),
     [

@@ -178,6 +178,15 @@ class GreenWaveKernel:
         self.ev_clear_time: float | None = None
         self.recovery_settled_time: float | None = None
         self._was_in_ev_isr: bool = False
+        # R1: Union of every EV that has entered DD* at this junction. An EV stays latched
+        # (including Tier-2 successors preempted by a Tier-1 winner) until it clears the
+        # stop line (d < 0) or is no longer reported for this junction.
+        self._latched_irq_ev_ids: set[str] = set()
+
+    @property
+    def latched_irq_ev_ids(self) -> frozenset[str]:
+        """Return the EVs whose preemption IRQ is latched until stop-line clearance."""
+        return frozenset(self._latched_irq_ev_ids)
 
     def step(
         self,
@@ -224,14 +233,20 @@ class GreenWaveKernel:
             intersection_width_m=intersection_width_m,
         )
 
-        # 1. Pillar 1: Lookahead & Downstream Spillback Monitor
+        # 1. Pillar 1: Lookahead & Downstream Spillback Monitor (with R1 stop-line latch)
+        still_approaching = {
+            ev.ev_id for ev in approaching_evs if ev.distance_to_stop_m >= 0.0
+        }
+        self._latched_irq_ev_ids &= still_approaching
         local_irqs, cascade_requests = evaluate_lookahead_and_spillback(
             junction_id=self.tls_id,
             approaching_evs=approaching_evs,
             telemetry_by_route=telemetry_by_route,
             r_cs_s=r_cs_s,
             config=self.config,
+            latched_ev_ids=self._latched_irq_ev_ids,
         )
+        self._latched_irq_ev_ids |= {irq.ev_id for irq in local_irqs}
 
         # 2. Pillar 3: Mixed-Criticality Multi-EV Arbiter
         arb_decision = self.arbiter.resolve(local_irqs, self.compatibility_matrix)

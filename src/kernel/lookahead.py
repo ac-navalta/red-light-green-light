@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from src.kernel.schemas import (
     ApproachingEV,
@@ -79,14 +79,23 @@ def evaluate_lookahead_and_spillback(
     r_cs_s: float,
     downstream_flushing_route_by_junction: Mapping[tuple[str, int], int] | None = None,
     config: KernelConfig | None = None,
+    latched_ev_ids: Collection[str] = (),
 ) -> tuple[list[EVInterruptRequest], list[PreFlushRequest]]:
     """Run Algorithm 1 (`Lookahead_Spillback_Monitor`) for all approaching EVs.
 
+    An EV raises a local IRQ when `d_stop <= DD*` (edge trigger). EVs listed in
+    `latched_ev_ids` have already triggered at this junction and keep their IRQ
+    asserted while `d_stop >= 0` even if `DD*` later shrinks (e.g., when the queue
+    ahead of the EV starts discharging and the E2 jam count drops to zero). The IRQ
+    is released only once the EV clears the stop line (formal spec FSM:
+    `EV_PREEMPT_ISR -> DEBT_RECOVERY / NORMAL_GREEDY : All EVs cleared stop-line`).
+
     Returns:
-        local_irqs: Triggered EV interrupt requests at `junction_id` (`d_stop <= DD*`).
+        local_irqs: Triggered or latched EV interrupt requests at `junction_id`.
         cascade_requests: Downstream pre-flush IRQ requests when `occ_{j+1} >= theta_spill`.
     """
     cfg = config or KernelConfig()
+    latched = frozenset(latched_ev_ids)
     local_irqs: list[EVInterruptRequest] = []
     cascade_by_target: dict[tuple[str, int], PreFlushRequest] = {}
 
@@ -108,7 +117,7 @@ def evaluate_lookahead_and_spillback(
             config=cfg,
         )
 
-        if ev.distance_to_stop_m <= envelope.dd_star_m + 1e-9:
+        if ev.distance_to_stop_m <= envelope.dd_star_m + 1e-9 or ev.ev_id in latched:
             eta_stop_s = ev.distance_to_stop_m / v_eff
             is_locked = bool(
                 cfg.enable_spillback_gate and down_occ >= cfg.spillback_lock_threshold - 1e-9
