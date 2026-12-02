@@ -273,6 +273,86 @@ def test_safety_guard_adversarial_zero_bypass(dt: float) -> None:
         prev_phase = dec.emitted_phase_id
 
 
+def _drive_clearance(guard: SafetyGuard, req: int, isr: bool, dt: float) -> tuple[int, int, object]:
+    """Step until GREEN is re-emitted; return (yellow ticks, all-red ticks, final decision)."""
+    n_y = n_ar = 0
+    for _ in range(100):
+        dec = guard.step(requested_phase_id=req, dt=dt, approach_speed_mps=40.0 / 3.6,
+                         intersection_width_m=24.2, is_preemptive_isr=isr)
+        if dec.indication == SignalIndication.YELLOW:
+            n_y += 1
+        elif dec.indication == SignalIndication.ALL_RED:
+            n_ar += 1
+        else:
+            return n_y, n_ar, dec
+    raise AssertionError("clearance never completed")
+
+
+@pytest.mark.parametrize("dt", [1.0, 0.5])
+def test_r2_preemptive_commit_point_retarget(dt: float) -> None:
+    """R2: an ISR arriving during a background Y/AR commits the EV phase after FULL Y + AR."""
+    guard = SafetyGuard(initial_phase_id=2, initial_elapsed_green_s=20.0)
+    first = guard.step(requested_phase_id=0, dt=dt, approach_speed_mps=40.0 / 3.6,
+                       intersection_width_m=24.2, is_preemptive_isr=False)
+    assert first.indication == SignalIndication.YELLOW  # Greedy starts leaving EV phase 2
+    y_req, ar_req = first.required_yellow_s, first.required_all_red_s
+
+    n_y, n_ar, dec = _drive_clearance(guard, req=2, isr=True, dt=dt)  # EV ISR wants phase 2
+    assert (1 + n_y) * dt >= y_req - 1e-9      # Yellow never shortened
+    assert n_ar * dt >= ar_req - 1e-9          # All-red never shortened
+    assert dec.emitted_phase_id == 2 and dec.phase_switched is True
+    assert dec.safety_violations == 0 and dec.yellow_allred_check is True
+
+    # Re-committed green is a fresh interval protected by G_min
+    for _ in range(int(round(6.0 / dt))):
+        held = guard.step(requested_phase_id=0, dt=dt, is_preemptive_isr=True)
+        assert held.indication == SignalIndication.GREEN and held.emitted_phase_id == 2
+
+
+def test_r2_non_preemptive_requests_still_commit_latched_target() -> None:
+    """R2 applies only to preemptive IRQs; background requests mid-clearance are ignored."""
+    guard = SafetyGuard(initial_phase_id=2, initial_elapsed_green_s=20.0)
+    guard.step(requested_phase_id=0, dt=1.0, is_preemptive_isr=False)
+    _, _, dec = _drive_clearance(guard, req=3, isr=False, dt=1.0)
+    assert dec.emitted_phase_id == 0
+
+
+@pytest.mark.parametrize("dt", [1.0, 0.5])
+def test_r2_fuzz_random_isr_flags_zero_violations(dt: float) -> None:
+    """Fuzz the guard with random ISR flags/targets: retargeting never bypasses an invariant."""
+    rng = random.Random(20261203)
+    guard = SafetyGuard(initial_phase_id=0)
+    prev = SignalIndication.GREEN
+    prev_phase = 0
+    g_run = y_run = ar_run = 0.0
+    req_y = 3.0
+    req_ar = 1.0
+    for _ in range(10000):
+        ped = rng.random() < 0.2
+        dec = guard.step(requested_phase_id=rng.randint(0, 3), dt=dt, ped_clearance_active=ped,
+                         approach_speed_mps=rng.choice([8.33, 11.11, 13.89]),
+                         approach_grade=rng.choice([0.0, -0.05]), intersection_width_m=24.2,
+                         is_preemptive_isr=rng.random() < 0.5)
+        assert dec.safety_violations == 0 and dec.yellow_allred_check is True
+        if prev == SignalIndication.GREEN and dec.indication == SignalIndication.GREEN:
+            assert dec.emitted_phase_id == prev_phase
+        if prev == SignalIndication.GREEN and dec.indication == SignalIndication.YELLOW:
+            assert not ped and g_run >= 7.0 - 1e-9
+            req_y, req_ar = dec.required_yellow_s, dec.required_all_red_s
+        if prev == SignalIndication.YELLOW and dec.indication == SignalIndication.ALL_RED:
+            assert y_run >= req_y - 1e-9
+        if prev == SignalIndication.ALL_RED and dec.indication == SignalIndication.GREEN:
+            assert ar_run >= req_ar - 1e-9
+        if dec.indication == SignalIndication.GREEN:
+            g_run = g_run + dt if prev == SignalIndication.GREEN else dt
+            y_run = ar_run = 0.0
+        elif dec.indication == SignalIndication.YELLOW:
+            y_run = y_run + dt if prev == SignalIndication.YELLOW else dt
+        else:
+            ar_run = ar_run + dt if prev == SignalIndication.ALL_RED else dt
+        prev, prev_phase = dec.indication, dec.emitted_phase_id
+
+
 def test_mixed_criticality_multi_ev_arbiter_and_successor_isr() -> None:
     """Verify Tier-1 > Tier-2 priority, EDF tie-breaking, co-scheduling, and successor-ISR lock."""
     compat_mat, _ = build_canonical_16route_compatibility()

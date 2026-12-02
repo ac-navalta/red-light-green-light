@@ -237,6 +237,15 @@ class SafetyGuard:
         if not check_ok:
             self.safety_violations += 1
 
+        # R2 commit-point retarget: if a preemptive IRQ (EV ISR or spillback pre-flush) is
+        # active at the instant the full Yellow + All-Red clearance has been served, commit its
+        # requested phase instead of the stale target latched by background scheduling. Nothing
+        # is shortened (Y and AR are complete; the new green starts GREEN_PROTECTED with G_min),
+        # and the abandoned target never displayed WALK, so no pedestrian clearance is cut short
+        # (MUTCD 4D.27: transition into preemption without shortening change/clearance intervals).
+        if is_preemptive_isr and req_phase != self.latched_target_phase_id:
+            self.latched_target_phase_id = req_phase
+
         self.active_phase_id = self.latched_target_phase_id
         self.elapsed_green_s = dt
         self.elapsed_yellow_s = 0.0

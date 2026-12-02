@@ -67,7 +67,7 @@ stateDiagram-v2
         GREEN_CLEARABLE --> GREEN_PROTECTED : Ped walk/clearance activated
         GREEN_CLEARABLE --> YELLOW_CHANGE : target_phase != active_phase
         YELLOW_CHANGE --> ALL_RED_CLEARANCE : elapsed_yellow >= Y(v, grade)
-        ALL_RED_CLEARANCE --> GREEN_PROTECTED : elapsed_allred >= AR(v, W)\n[Commit active_phase := latched_target]
+        ALL_RED_CLEARANCE --> GREEN_PROTECTED : elapsed_allred >= AR(v, W)\n[R2: latched := req if preemptive; commit active_phase := latched_target]
     }
 ```
 
@@ -84,7 +84,15 @@ stateDiagram-v2
 | `YELLOW_CHANGE` | $y_{\text{elap}} + \Delta t < Y^*$ | `YELLOW_CHANGE` | Maintain Yellow (ignore new $\Phi_{\text{req}}$ changes until clearance completes); $y_{\text{elap}} \leftarrow y_{\text{elap}} + \Delta t$ |
 | `YELLOW_CHANGE` | $y_{\text{elap}} + \Delta t \ge Y^*$ | `ALL_RED_CLEARANCE` | Emit All-Red across junction; $ar_{\text{elap}} \leftarrow 0$ |
 | `ALL_RED_CLEARANCE` | $ar_{\text{elap}} + \Delta t < AR^*$ | `ALL_RED_CLEARANCE` | Maintain All-Red; $ar_{\text{elap}} \leftarrow ar_{\text{elap}} + \Delta t$ |
-| `ALL_RED_CLEARANCE` | $ar_{\text{elap}} + \Delta t \ge AR^*$ | `GREEN_PROTECTED` | Commit $\Phi_{\text{active}} \leftarrow \Phi_{\text{latched}}$; emit Green; $g_{\text{elap}} \leftarrow 0$ |
+| `ALL_RED_CLEARANCE` | $ar_{\text{elap}} + \Delta t \ge AR^*$ | `GREEN_PROTECTED` | **(R2)** If a preemptive IRQ is active, $\Phi_{\text{latched}} \leftarrow \Phi_{\text{req}}$. Then commit $\Phi_{\text{active}} \leftarrow \Phi_{\text{latched}}$; emit Green; $g_{\text{elap}} \leftarrow 0$ |
+
+**R2: Preemptive Commit-Point Retarget.** New requests are still ignored during `YELLOW_CHANGE` and `ALL_RED_CLEARANCE`, so neither interval can be shortened or redirected mid-flight. Only at the instant the full $Y^*$ and $AR^*$ have been served, and only for a preemptive request (EV ISR or spillback pre-flush), does the guard commit the currently requested phase instead of the target latched earlier by background greedy scheduling. All four invariants are preserved:
+1. The new green starts in `GREEN_PROTECTED` with a fresh $G_{\min}$.
+2. The abandoned target never displayed WALK, so no pedestrian clearance is interrupted.
+3. $Y^*$ was served in full.
+4. $AR^*$ was served in full.
+
+This matches MUTCD 4D.27: the transition into preemption completes the change and clearance intervals without shortening them, then serves the preempt phase, which may be the phase that just terminated. Without R2, an ISR that arrives 1–2 s after the greedy scheduler has started a yellow toward the cross street must wait a complete cross-street phase ($G_{\min}$ + pedestrian clearance + $Y + AR$; about 15–25 s on Testbed A). With R2 the extra delay is only the $Y + AR$ already in progress. Because `SafetyGuard` is shared, R2 applies equally to every preemptive controller (`B2_ActEVP`, `B3_FullEVP`, `B5_SDTLP`, `GW_RTOS`, `A1_NoDebt`, `A2_NoSpillback`).
 
 ---
 
@@ -264,6 +272,10 @@ OUTPUT:
 30: ELSE IF guard_state == ALL_RED_CLEARANCE THEN
 31:     elapsed_allred <- elapsed_allred + dt
 32:     IF elapsed_allred >= AR_req - EPS THEN
+32a:        // R2: commit-point retarget for preemptive IRQs (Y and AR already fully served)
+32b:        IF is_preemptive_isr AND requested_phase != latched_target THEN
+32c:            latched_target <- requested_phase
+32d:        END IF
 33:         active_phase <- latched_target
 34:         guard_state <- GREEN_PROTECTED
 35:         elapsed_green <- 0.0
