@@ -416,8 +416,39 @@ def execute_run(
             raise
     finally:
         record["wall_s"] = round(time.perf_counter() - t0, 3)
+        if record["status"] != "error":
+            _sweep_stale_emission(job, root)
         _write_json_atomic(job.record_path(root), record)
     return record
+
+
+def _emission_path(job: RunJob, root: Path | str) -> Path:
+    return job.seed_dir(root) / f"{job.run_key}.emission.xml"
+
+
+def _sweep_stale_emission(job: RunJob, root: Path | str) -> bool:
+    """Delete a leftover `.emission.xml` for a run whose metrics were already extracted.
+
+    Observed on Windows/libsumo: after the fully parsed emission XML is deleted, a truncated
+    partial copy can reappear at the same path from the worker process. It is never analysed
+    (metrics.json records the complete file's size and post-warm-up record count), so it is
+    removed. Returns True if a stale file was found and removed.
+    """
+    path = _emission_path(job, root)
+    if path.exists() and job.metrics_path(root).exists():
+        try:
+            path.unlink()
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def sweep_stale_emission_files(jobs: Iterable[RunJob], root: Path | str) -> int:
+    """Remove stale emission XMLs for all completed jobs (call after all workers have exited)."""
+    return sum(
+        1 for job in jobs if job_status(job, root) == "done" and _sweep_stale_emission(job, root)
+    )
 
 
 def _execute_star(args: tuple[RunJob, str, bool, int | None, int]) -> dict[str, Any]:
@@ -491,6 +522,7 @@ def run_batch(
     )
     results: list[dict[str, Any]] = []
     if not pending:
+        sweep_stale_emission_files(unique_jobs, root_s)
         if manifest_path is not None:
             write_manifest(unique_jobs, root_s, manifest_path)
         return results
@@ -534,6 +566,10 @@ def run_batch(
     finally:
         pool.terminate()
         pool.join()
+        # All worker processes have exited: remove any late-reappearing emission XMLs
+        n_swept = sweep_stale_emission_files(unique_jobs, root_s)
+        if n_swept:
+            log(f"[batch] removed {n_swept} stale post-run emission XML file(s) (metrics already extracted)")
         if manifest_path is not None:
             write_manifest(unique_jobs, root_s, manifest_path)
 

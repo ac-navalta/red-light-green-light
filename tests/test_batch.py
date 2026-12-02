@@ -58,6 +58,23 @@ def test_job_status_resume_semantics(tmp_path: Path) -> None:
     assert job_status(job, tmp_path) == "done"
 
 
+def test_stale_emission_sweep_only_touches_completed_runs(tmp_path: Path) -> None:
+    from src.batch.runner import sweep_stale_emission_files
+
+    done = make_job("B1_FT", *_SCN, seed=1)
+    pending = make_job("B1_FT", *_SCN, seed=2)
+    for job in (done, pending):
+        job.seed_dir(tmp_path).mkdir(parents=True)
+        (job.seed_dir(tmp_path) / f"{job.run_key}.emission.xml").write_text("<partial", encoding="utf-8")
+    done.record_path(tmp_path).write_text(json.dumps({"status": "ok"}), encoding="utf-8")
+    done.metrics_path(tmp_path).write_text("{}", encoding="utf-8")
+
+    assert sweep_stale_emission_files([done, pending], tmp_path) == 1
+    assert not (done.seed_dir(tmp_path) / f"{done.run_key}.emission.xml").exists()
+    # A run that never completed keeps its outputs for inspection
+    assert (pending.seed_dir(tmp_path) / f"{pending.run_key}.emission.xml").exists()
+
+
 def test_private_e2_additional_isolates_parallel_detector_output(tmp_path: Path) -> None:
     src_add = resolve_testbed_paths("testbed_a").e2_file
     out = tmp_path / "run.e2.xml"
