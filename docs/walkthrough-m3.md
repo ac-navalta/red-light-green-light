@@ -88,3 +88,48 @@ All commands below were executed cleanly **after the final code edit**:
 
 > [!IMPORTANT]
 > **Milestone 3 Gate Pause:** Milestone 3 is complete and verified (`42/42` cumulative tests passing, `0` collisions, `0` safety violations, `< 2.1 ms` CPU/step across all controllers, and exact `traci == libsumo` parity). Please review this Walkthrough and confirm when you are ready to plan and proceed to **Milestone 4 (Pilot Calibration, FHWA Replication Sizing & Sensitivity Sweeps)**.
+
+---
+
+## Addendum (Pre-M4): R1 + R2 Kernel Refinements & Re-run of the M3 Testbed A Benchmark
+
+### Diagnostic that motivated the refinements
+In the original M3 run (`vc_082 / burst_3ev / ped_los_e / seed 42`), the GW_RTOS kernel CSV showed the EV ISR being **released while the EV was still upstream**. IRQs were re-derived statelessly from `d <= DD*` on every tick. Once the queue ahead of the EV began discharging, the E2 jam count `C` fell to 0 and `DD*` collapsed to `(Y + AR) * EVS` (about 94 m) while the EV was still about 180 m back. The forced post-ISR debt re-evaluation then switched the junction to the cross street. In addition, IRQs that arrived during a background yellow were held behind a full cross-street phase. Totals: 26 ISR episodes, 6 detours, and 132 s of ISR-to-EV-green time, against 137 s of total EV waiting time.
+
+- **R1 (`fix(kernel)`):** IRQs are latched until stop-line clearance, as already specified by the formal-spec FSM. The latch is the union of all EVs that have entered DD*.
+- **R2 (`fix(safety)`):** preemptive retarget at the clearance commit point. Y and AR are served in full first, and the change is shared by all preemptive controllers.
+
+The `16,093 DEBT_RECOVERY` rows are a labelling semantic, not a fault. The mode is `DEBT_RECOVERY` whenever `beta > 0` and `max D_k > 0`, and alpha-age aging keeps `D_k > 0` on nearly every tick, including 3,293 rows before the first EV appears.
+
+### Re-run (R1 + R2, batch engine, full raw logs in `results/m3_rerun/`)
+Single paired seed, so this is **descriptive only, not inferential**. T_settle is recomputed against the same-seed B1_FT cross-street baseline. Flagged = SUMO teleports present: those runs are retained and reported, never dropped.
+
+| Controller | Status | Teleports | EV Dur. (s) M3 → now | EV Wait (s) M3 → now | Civ. Wait Mean / p95 (s) | Ped. Wait (s) | Max Starv. (s) | T_settle vs B1 (s) | CO2 (kg) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `B1_FT` | ok | 0 | 347.33 → 347.33 | 141.33 → 141.33 | 133.65 / 395.0 | 35.51 | 86 | 0 | 3969.50 |
+| `B2_ActEVP` | ok | 0 | 271.00 → 266.67 | 44.67 → 37.33 | 139.32 / 406.0 | 36.52 | 191 | 0 | 4071.68 |
+| `B3_FullEVP` | flagged | 9 | 195.67 → 193.00 | 4.00 → 4.33 | 224.14 / 566.0 | 41.63 | 619 | 2843 (unsettled) | 5586.43 |
+| `B4_Greedy18s` | flagged | 2 | 232.33 → 232.33 | 20.33 → 20.33 | 76.71 / 205.0 | 37.61 | 340 | 1 | 3012.65 |
+| `B5_SDTLP` | flagged | 2 | 288.00 → 268.67 | 106.33 → 83.00 | 169.69 / 468.0 | 37.19 | 352 | 2803 (unsettled) | 4600.03 |
+| **`GW_RTOS`** | ok | **0** | **264.00 → 239.00** | **45.67 → 20.00** | 76.84 / 201.0 | 39.87 | 195 | 4 | 3015.90 |
+| `A1_NoDebt` (beta = 0) | flagged | 3 | 243.00 → 225.67 | 23.67 → 12.00 | 77.99 / 212.1 | 37.57 | 357 | 1 | 3042.73 |
+| `A2_NoSpillback` | ok | 0 | 264.00 → 239.00 | 45.67 → 20.00 | 76.84 / 201.0 | 39.87 | 195 | 4 | 3015.90 |
+
+**GW_RTOS kernel-CSV diagnostic after R1 + R2:**
+- ISR episodes fell from 26 to 12, with **0 re-triggers** (within 10 s of a release) and **0 detours** (previously 6).
+- IRQ latencies are now 2–20 s; the remaining latency is the legitimate G_min / FDW / Y / AR non-maskable commitment.
+
+Observations (single seed; to be tested at the locked N in M5):
+- **Reproducibility:** `B1_FT` (unaffected by R1/R2) and `B4_Greedy18s` (non-preemptive) reproduce M3 exactly, which confirms paired-CRN determinism through the new batch engine.
+- **GW_RTOS vs A1_NoDebt:** A1 is still faster for the EV (225.67 s vs 239.00 s), but at the cost of 1.83× the maximum cross-street starvation (357 s vs 195 s) and 3 teleports. This is the designed debt-compensation trade-off; the size of the gap is exactly what the M4 beta sweep quantifies.
+- **B5_SDTLP:** R2's shared commit-point retarget also reaches B5. Its EV time improved (288.00 → 268.67 s), but civilian wait (149.00 → 169.69 s), max starvation (173 → 352 s), and teleports (0 → 2) got worse, and T_settle no longer settles.
+  - *Unverified cause:* B5 has no debt compensation, so faster preemption plausibly starves cross streets further.
+  - Next check: compare B5's kernel CSVs from M3 and the re-run around each preemption.
+- **GW_RTOS == A2_NoSpillback** at `vc_082`, as in M3: the spillback gate never reaches its occupancy threshold. A2 differentiation is expected under `vc_105`.
+
+Verification after R1 + R2:
+- `tests/test_kernel.py` 35/35
+- `tests/test_controllers.py` 6/6
+- `tests/test_networks.py` 9/9
+- 0 collisions and 0 safety violations across all 8 controllers
+- traci == libsumo parity
