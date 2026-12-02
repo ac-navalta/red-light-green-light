@@ -1,0 +1,542 @@
+"""Crash-safe, resumable multiprocessing `libsumo` batch runner (M4 pilot/sensitivity, M5 factorial).
+
+Design invariants:
+- **Paired CRN:** one shared `.rou.xml` per (testbed, scenario, seed) is generated in a worker
+  *before* any controller run starts, then reused by every controller and sweep configuration.
+- **One simulation per process:** `spawn` context with `maxtasksperchild=1`, so every run starts
+  from a fresh `libsumo` instance (no cross-run state leakage).
+- **Private detector output:** each run gets a private copy of the testbed `e2.add.xml` that
+  writes to a per-run file. Otherwise parallel SUMO processes would all write to the shared
+  `networks/<testbed>/e2_output.xml`.
+- **Zero survivor bias:** every completed run keeps its `metrics.json`. Collisions, teleports, and
+  safety violations are recorded as flags and never silently dropped.
+- **Crash safety:** a run is complete only once its `<run_key>.record.json` has been written
+  atomically as the final step. An interrupted run is simply re-executed on resume.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import multiprocessing as mp
+import os
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any
+
+DEFAULT_HORIZON_S: float = 4200.0
+DEFAULT_WARMUP_S: float = 600.0
+DONE_STATUSES: frozenset[str] = frozenset({"ok", "flagged"})
+
+# Short, stable abbreviations used in run keys / file names for ControllerRunConfig overrides
+_OVERRIDE_ABBREV: dict[str, str] = {
+    "beta": "b",
+    "tau_v2x_s": "tau",
+    "v2x_penetration": "p",
+    "cv_queue_sensing": "cv",
+    "step_length_s": "dt",
+    "latency_compensation": "lc",
+    "alpha_age": "aa",
+    "gamma_amortize": "ga",
+    "d_max_s": "dmax",
+    "enable_spillback_gate": "sg",
+}
+
+# Verbose raw outputs that `prune_raw_after_metrics` may delete after metrics extraction
+_PRUNABLE_OUTPUT_KEYS: tuple[str, ...] = ("tripinfo", "personinfo", "queue", "kernel_csv")
+
+MANIFEST_COLUMNS: tuple[str, ...] = (
+    "run_key",
+    "controller",
+    "testbed",
+    "scenario",
+    "seed",
+    "config_tag",
+    "status",
+    "flags",
+    "wall_s",
+    "collisions",
+    "teleports_total",
+    "safety_violations",
+    "mean_cpu_ms",
+    "pruned_raw",
+    "workers",
+    "metrics_path",
+    "error",
+)
+
+
+def _fmt_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def _default_run_config_values() -> dict[str, Any]:
+    from src.controllers.backend import ControllerRunConfig
+
+    defaults = ControllerRunConfig()
+    return {f.name: getattr(defaults, f.name) for f in fields(ControllerRunConfig)}
+
+
+@dataclass(frozen=True, order=True)
+class RunJob:
+    """One controller x scenario x seed x configuration simulation run."""
+
+    controller: str
+    testbed: str
+    saturation: str
+    ev_profile: str
+    ped_regime: str
+    seed: int
+    overrides: tuple[tuple[str, Any], ...] = ()
+    sim_horizon_s: float = DEFAULT_HORIZON_S
+    warmup_s: float = DEFAULT_WARMUP_S
+
+    @property
+    def scenario_tag(self) -> str:
+        return f"{self.saturation}_{self.ev_profile}_{self.ped_regime}"
+
+    @property
+    def override_map(self) -> dict[str, Any]:
+        return dict(self.overrides)
+
+    @property
+    def step_length_s(self) -> float:
+        return float(self.override_map.get("step_length_s", 1.0))
+
+    @property
+    def config_tag(self) -> str:
+        parts = [
+            f"{_OVERRIDE_ABBREV.get(k, k)}{_fmt_value(v)}" for k, v in self.overrides
+        ]
+        if abs(self.sim_horizon_s - DEFAULT_HORIZON_S) > 1e-9:
+            parts.append(f"h{_fmt_value(float(self.sim_horizon_s))}")
+        return "_".join(parts) if parts else "base"
+
+    @property
+    def run_key(self) -> str:
+        return f"{self.controller}__{self.config_tag}"
+
+    def seed_dir(self, root: Path | str) -> Path:
+        return Path(root) / self.testbed / self.scenario_tag / f"seed{self.seed}"
+
+    def rou_path(self, root: Path | str) -> Path:
+        return self.seed_dir(root) / "shared.rou.xml"
+
+    def record_path(self, root: Path | str) -> Path:
+        return self.seed_dir(root) / f"{self.run_key}.record.json"
+
+    def metrics_path(self, root: Path | str) -> Path:
+        return self.seed_dir(root) / f"{self.run_key}.metrics.json"
+
+    def cross_series_path(self, root: Path | str) -> Path:
+        return self.seed_dir(root) / f"{self.run_key}.cross_series.json"
+
+    def run_config_kwargs(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "step_length_s": 1.0,
+            "sim_horizon_s": float(self.sim_horizon_s),
+            "warmup_s": float(self.warmup_s),
+            "seed": int(self.seed),
+        }
+        kwargs.update(self.override_map)
+        return kwargs
+
+
+def make_job(
+    controller: str,
+    testbed: str,
+    saturation: str,
+    ev_profile: str,
+    ped_regime: str,
+    seed: int,
+    sim_horizon_s: float = DEFAULT_HORIZON_S,
+    warmup_s: float = DEFAULT_WARMUP_S,
+    **overrides: Any,
+) -> RunJob:
+    """Build a RunJob with canonical overrides (defaults dropped) so identical configs share a key."""
+    defaults = _default_run_config_values()
+    canonical: list[tuple[str, Any]] = []
+    for key in sorted(overrides):
+        if key not in defaults:
+            raise KeyError(f"Unknown ControllerRunConfig field override: {key!r}")
+        value = overrides[key]
+        default = defaults[key]
+        if isinstance(default, bool):
+            value = bool(value)
+        elif isinstance(default, float):
+            value = float(value)
+        elif isinstance(default, int):
+            value = int(value)
+        if value == default:
+            continue
+        canonical.append((key, value))
+    return RunJob(
+        controller=str(controller),
+        testbed=str(testbed),
+        saturation=str(saturation),
+        ev_profile=str(ev_profile),
+        ped_regime=str(ped_regime),
+        seed=int(seed),
+        overrides=tuple(canonical),
+        sim_horizon_s=float(sim_horizon_s),
+        warmup_s=float(warmup_s),
+    )
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_record(job: RunJob, root: Path | str) -> dict[str, Any] | None:
+    """Load the completion record for `job`, or None if the run never finished."""
+    path = job.record_path(root)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def job_status(job: RunJob, root: Path | str) -> str:
+    """Return `done`, `error` (previous attempt crashed; will be retried), or `pending`."""
+    rec = read_record(job, root)
+    if rec is None:
+        return "pending"
+    if rec.get("status") in DONE_STATUSES and job.metrics_path(root).exists():
+        return "done"
+    return "error"
+
+
+# ----------------------------------------------------------------------------------------------
+# Worker-side functions (top-level and picklable for the Windows `spawn` start method)
+# ----------------------------------------------------------------------------------------------
+
+
+def _init_worker() -> None:
+    os.environ["USE_LIBSUMO"] = "1"
+
+
+def generate_routes_for(job: RunJob, root: Path | str) -> str:
+    """Generate the shared paired-CRN `.rou.xml` for `job`'s (testbed, scenario, seed) if missing."""
+    from src.demand.calibration import EVProfile, PedestrianRegime, SaturationRegime
+    from src.demand.generator import ScenarioSpec, generate_scenario_routes
+    from src.demand.testbed_registry import load_corridor_meta
+
+    rou = job.rou_path(root)
+    if rou.exists() and rou.stat().st_size > 0:
+        return str(rou)
+    rou.parent.mkdir(parents=True, exist_ok=True)
+    spec = ScenarioSpec(
+        testbed=job.testbed,
+        saturation=SaturationRegime(job.saturation),
+        ev_profile=EVProfile(job.ev_profile),
+        ped_regime=PedestrianRegime(job.ped_regime),
+        seed=int(job.seed),
+        sim_horizon_s=float(job.sim_horizon_s),
+        warmup_s=float(job.warmup_s),
+    )
+    tmp = rou.with_name(f"shared.tmp{os.getpid()}.rou.xml")
+    generate_scenario_routes(spec, tmp, meta=load_corridor_meta(job.testbed))
+    os.replace(tmp, rou)
+    return str(rou)
+
+
+def _write_private_e2_additional(src_add: Path, dst_add: Path, e2_output: Path) -> Path:
+    tree = ET.parse(str(src_add))
+    for elem in tree.getroot().iter():
+        if "file" in elem.attrib:
+            elem.set("file", str(e2_output.resolve()))
+    dst_add.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(dst_add), encoding="utf-8", xml_declaration=True)
+    return dst_add
+
+
+def _replace_additional_file(cmd: Sequence[str], new_add: Path) -> list[str]:
+    out = list(cmd)
+    idx = out.index("--additional-files")
+    out[idx + 1] = str(new_add)
+    return out
+
+
+def execute_run(
+    job: RunJob,
+    root: str,
+    prune_raw_after_metrics: bool = False,
+    keep_raw_seed: int | None = 1001,
+    workers: int = 1,
+) -> dict[str, Any]:
+    """Execute one closed-loop SUMO run, audit it, extract metrics, and write its record."""
+    t0 = time.perf_counter()
+    seed_dir = job.seed_dir(root)
+    seed_dir.mkdir(parents=True, exist_ok=True)
+    record: dict[str, Any] = {
+        "run_key": job.run_key,
+        "controller": job.controller,
+        "testbed": job.testbed,
+        "scenario": job.scenario_tag,
+        "saturation": job.saturation,
+        "ev_profile": job.ev_profile,
+        "ped_regime": job.ped_regime,
+        "seed": job.seed,
+        "config_tag": job.config_tag,
+        "overrides": dict(job.overrides),
+        "step_length_s": job.step_length_s,
+        "status": "error",
+        "flags": [],
+        "workers": int(workers),
+        "pid": os.getpid(),
+        "pruned_raw": False,
+        "metrics_path": str(job.metrics_path(root)),
+        "error": "",
+    }
+    try:
+        os.environ["USE_LIBSUMO"] = "1"
+        from src.controllers import create_controller
+        from src.controllers.backend import ControllerRunConfig
+        from src.demand.generator import build_benchmark_sumo_command
+        from src.demand.testbed_registry import load_corridor_meta, resolve_testbed_paths
+        from src.telemetry.integrity_audit import audit_simulation_run
+        from src.telemetry.kernel_logger import KernelTelemetryLogger
+        from src.telemetry.xml_parser import extract_run_metrics
+
+        rou = Path(generate_routes_for(job, root))
+        meta = load_corridor_meta(job.testbed)
+        paths = resolve_testbed_paths(meta.testbed_id)
+        cfg = ControllerRunConfig(**job.run_config_kwargs())
+        prefix = job.run_key
+
+        cmd, outputs = build_benchmark_sumo_command(
+            testbed=meta.testbed_id,
+            rou_file=rou,
+            output_dir=seed_dir,
+            seed=job.seed,
+            step_length_s=cfg.step_length_s,
+            gui=False,
+            run_prefix=prefix,
+        )
+        e2_out = seed_dir / f"{prefix}.e2.xml"
+        private_add = _write_private_e2_additional(
+            paths.e2_file, seed_dir / f"{prefix}.e2.add.xml", e2_out
+        )
+        cmd = _replace_additional_file(cmd, private_add)
+        outputs["kernel_csv"] = seed_dir / f"{prefix}.kernel.csv"
+        outputs["kernel_summary"] = seed_dir / f"{prefix}.kernel_summary.json"
+        outputs["rou_file"] = rou
+
+        controller = create_controller(
+            controller_name=job.controller,
+            testbed=meta.testbed_id,
+            run_config=cfg,
+            use_libsumo=True,
+            gui=False,
+        )
+        logger = KernelTelemetryLogger(
+            csv_path=outputs["kernel_csv"], summary_path=outputs["kernel_summary"]
+        )
+        kernel_summary = controller.run(cmd=cmd, kernel_logger=logger)
+
+        # Audit BEFORE metrics extraction (which deletes the bulky emission XML)
+        audit = audit_simulation_run(outputs=outputs, allow_teleports=True)
+        metrics = extract_run_metrics(
+            controller=job.controller,
+            testbed=meta.testbed_id,
+            seed=job.seed,
+            outputs=outputs,
+            kernel_summary=kernel_summary,
+            warmup_s=job.warmup_s,
+            horizon_s=job.sim_horizon_s,
+            cleanup_emission_xml=True,
+        )
+        metrics.save_json(job.metrics_path(root))
+
+        # Compact cross-street queue series so paired T_settle (vs. B1_FT baseline) can be
+        # recomputed after the verbose queue.xml has been pruned.
+        _write_json_atomic(
+            job.cross_series_path(root),
+            {
+                "cross_street_series_m": [list(p) for p in metrics.queue.cross_street_series_m],
+                "cross_street_mean_queue_m": metrics.queue.cross_street_mean_queue_m,
+                "ev_clear_times": list(kernel_summary.get("ev_clear_times", ())),
+                "irq_trigger_times": list(kernel_summary.get("irq_trigger_times", ())),
+            },
+        )
+
+        flags: list[str] = []
+        if audit.collisions != 0:
+            flags.append(f"collisions={audit.collisions}")
+        if audit.teleports_total != 0:
+            flags.append(f"teleports={audit.teleports_total}")
+        if audit.safety_violations != 0:
+            flags.append(f"safety_violations={audit.safety_violations}")
+        flags.extend(f"audit_error:{e}" for e in audit.errors)
+
+        record.update(
+            {
+                "status": "ok" if (audit.passed and not flags) else "flagged",
+                "flags": flags,
+                "collisions": audit.collisions,
+                "teleports_total": audit.teleports_total,
+                "safety_violations": audit.safety_violations,
+                "mean_cpu_ms": audit.mean_cpu_ms,
+                "p99_cpu_ms": audit.p99_cpu_ms,
+                "kernel_csv_rows": audit.kernel_csv_rows,
+            }
+        )
+
+        # Private E2 detector dump is never analysed (E2 state is read live via TraCI)
+        e2_out.unlink(missing_ok=True)
+
+        if (
+            prune_raw_after_metrics
+            and record["status"] == "ok"
+            and (keep_raw_seed is None or job.seed != keep_raw_seed)
+            and job.metrics_path(root).exists()
+            and Path(outputs["kernel_summary"]).exists()
+        ):
+            for key in _PRUNABLE_OUTPUT_KEYS:
+                Path(outputs[key]).unlink(missing_ok=True)
+            record["pruned_raw"] = True
+    except BaseException as exc:  # noqa: BLE001 - record any failure, never fabricate results
+        record["status"] = "error"
+        record["error"] = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-4000:]}"
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+    finally:
+        record["wall_s"] = round(time.perf_counter() - t0, 3)
+        _write_json_atomic(job.record_path(root), record)
+    return record
+
+
+def _execute_star(args: tuple[RunJob, str, bool, int | None, int]) -> dict[str, Any]:
+    return execute_run(*args)
+
+
+def _routes_star(args: tuple[RunJob, str]) -> tuple[str, str]:
+    job, root = args
+    try:
+        return generate_routes_for(job, root), ""
+    except Exception as exc:  # noqa: BLE001
+        return str(job.rou_path(root)), f"{type(exc).__name__}: {exc}"
+
+
+# ----------------------------------------------------------------------------------------------
+# Parent-side orchestration
+# ----------------------------------------------------------------------------------------------
+
+
+def _manifest_row(rec: dict[str, Any]) -> dict[str, Any]:
+    row = {k: rec.get(k, "") for k in MANIFEST_COLUMNS}
+    row["flags"] = ";".join(rec.get("flags", []))
+    row["error"] = (rec.get("error") or "").splitlines()[0] if rec.get("error") else ""
+    return row
+
+
+def write_manifest(jobs: Iterable[RunJob], root: Path | str, manifest_path: Path | str) -> Path:
+    """Rebuild the manifest CSV from per-run record files (the source of truth)."""
+    out = Path(manifest_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(MANIFEST_COLUMNS))
+        writer.writeheader()
+        for job in sorted(set(jobs)):
+            rec = read_record(job, root)
+            if rec is None:
+                rec = {
+                    "run_key": job.run_key,
+                    "controller": job.controller,
+                    "testbed": job.testbed,
+                    "scenario": job.scenario_tag,
+                    "seed": job.seed,
+                    "config_tag": job.config_tag,
+                    "status": "pending",
+                }
+            writer.writerow(_manifest_row(rec))
+    return out
+
+
+def default_workers() -> int:
+    return max(1, (os.cpu_count() or 2) - 1)
+
+
+def run_batch(
+    jobs: Sequence[RunJob],
+    root: Path | str,
+    workers: int | None = None,
+    prune_raw_after_metrics: bool = False,
+    keep_raw_seed: int | None = 1001,
+    manifest_path: Path | str | None = None,
+    log: Callable[[str], None] = print,
+) -> list[dict[str, Any]]:
+    """Execute all not-yet-completed jobs on a spawn-context libsumo worker pool."""
+    root_s = str(Path(root))
+    n_workers = int(workers or default_workers())
+    unique_jobs = sorted(set(jobs))
+    pending = [j for j in unique_jobs if job_status(j, root_s) != "done"]
+    log(
+        f"[batch] {len(unique_jobs)} jobs | {len(unique_jobs) - len(pending)} already complete | "
+        f"{len(pending)} to run on {n_workers} workers"
+    )
+    results: list[dict[str, Any]] = []
+    if not pending:
+        if manifest_path is not None:
+            write_manifest(unique_jobs, root_s, manifest_path)
+        return results
+
+    route_reps: dict[Path, RunJob] = {}
+    for job in pending:
+        route_reps.setdefault(job.rou_path(root_s), job)
+    missing_routes = [j for p, j in route_reps.items() if not p.exists()]
+
+    ctx = mp.get_context("spawn")
+    pool = ctx.Pool(processes=n_workers, initializer=_init_worker, maxtasksperchild=1)
+    t_start = time.perf_counter()
+    try:
+        if missing_routes:
+            log(f"[batch] generating {len(missing_routes)} shared paired-CRN route files")
+            for rou, err in pool.imap_unordered(
+                _routes_star, [(j, root_s) for j in missing_routes]
+            ):
+                if err:
+                    log(f"[batch] ROUTE ERROR {rou}: {err}")
+
+        args = [
+            (job, root_s, prune_raw_after_metrics, keep_raw_seed, n_workers) for job in pending
+        ]
+        for i, rec in enumerate(pool.imap_unordered(_execute_star, args), start=1):
+            results.append(rec)
+            elapsed = time.perf_counter() - t_start
+            eta_s = elapsed / i * (len(pending) - i)
+            flag_txt = f" flags={';'.join(rec['flags'])}" if rec.get("flags") else ""
+            err_txt = f" ERROR={rec['error'].splitlines()[0]}" if rec.get("error") else ""
+            log(
+                f"[{i}/{len(pending)}] {rec['status']:7s} {rec['testbed']} {rec['scenario']} "
+                f"seed{rec['seed']} {rec['run_key']} {rec.get('wall_s', 0):.0f}s "
+                f"| elapsed {elapsed / 3600:.2f} h, ETA {eta_s / 3600:.2f} h{flag_txt}{err_txt}"
+            )
+        pool.close()
+    except KeyboardInterrupt:
+        log("[batch] interrupted - terminating workers (completed runs are kept; re-run to resume)")
+        pool.terminate()
+        raise
+    finally:
+        pool.terminate()
+        pool.join()
+        if manifest_path is not None:
+            write_manifest(unique_jobs, root_s, manifest_path)
+
+    n_err = sum(1 for r in results if r["status"] == "error")
+    n_flag = sum(1 for r in results if r["status"] == "flagged")
+    log(f"[batch] finished: {len(results) - n_err - n_flag} ok, {n_flag} flagged, {n_err} errors")
+    return results
