@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 from src.controllers.backend import ControllerRunConfig, EVSnapshot, VehicleSnapshot
 from src.controllers.base import BaseSignalController, JunctionTickDecision
 from src.kernel.scheduler import GreenWaveKernel
@@ -177,19 +179,7 @@ class A1NoDebtController(GreenWaveRTOSController):
 
     @classmethod
     def _normalize_run_config(cls, cfg: ControllerRunConfig) -> ControllerRunConfig:
-        return ControllerRunConfig(
-            step_length_s=cfg.step_length_s,
-            sim_horizon_s=cfg.sim_horizon_s,
-            warmup_s=cfg.warmup_s,
-            beta=0.0,
-            alpha_age=cfg.alpha_age,
-            gamma_amortize=cfg.gamma_amortize,
-            d_max_s=cfg.d_max_s,
-            tau_v2x_s=cfg.tau_v2x_s,
-            v2x_penetration=cfg.v2x_penetration,
-            enable_spillback_gate=cfg.enable_spillback_gate,
-            seed=cfg.seed,
-        )
+        return dataclasses.replace(cfg, beta=0.0)
 
 
 class A2NoSpillbackController(GreenWaveRTOSController):
@@ -199,16 +189,4 @@ class A2NoSpillbackController(GreenWaveRTOSController):
 
     @classmethod
     def _normalize_run_config(cls, cfg: ControllerRunConfig) -> ControllerRunConfig:
-        return ControllerRunConfig(
-            step_length_s=cfg.step_length_s,
-            sim_horizon_s=cfg.sim_horizon_s,
-            warmup_s=cfg.warmup_s,
-            beta=cfg.beta,
-            alpha_age=cfg.alpha_age,
-            gamma_amortize=cfg.gamma_amortize,
-            d_max_s=cfg.d_max_s,
-            tau_v2x_s=cfg.tau_v2x_s,
-            v2x_penetration=cfg.v2x_penetration,
-            enable_spillback_gate=False,
-            seed=cfg.seed,
-        )
+        return dataclasses.replace(cfg, enable_spillback_gate=False)

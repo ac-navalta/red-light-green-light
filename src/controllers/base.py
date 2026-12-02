@@ -15,11 +15,13 @@ from typing import Any
 import sumolib
 
 from src.controllers.backend import (
+    EV_VTYPE_IDS,
     ControllerRunConfig,
     E2Reading,
     EVSnapshot,
     SumoBackend,
     VehicleSnapshot,
+    is_cv_equipped,
 )
 from src.demand.testbed_registry import (
     CorridorMeta,
@@ -45,6 +47,13 @@ from src.kernel.schemas import (
 from src.telemetry.kernel_logger import KernelLogRow, KernelTelemetryLogger
 
 _EPS = 1e-9
+_HALTED_SPEED_MPS = 0.5
+# Queue sensing modes (M4 RQ4 penetration sweep). "e2" is the verified M1-M3 default.
+#   e2       : fixed E2 jam/halting counts (+ halted-vehicle fallback on detector-less micro-links)
+#   fusion   : fixed near-stopbar detector zone (cv_detector_zone_m) counts ALL halted vehicles;
+#              beyond it, only halted connected vehicles (V2X BSMs) are counted
+#   v2x_only : no fixed detector; only halted connected vehicles are counted
+QUEUE_SENSING_MODES: tuple[str, ...] = ("e2", "fusion", "v2x_only")
 _GRADE_CLAMP_MIN = -0.10
 _GRADE_CLAMP_MAX = 0.10
 
@@ -578,8 +587,14 @@ class BaseSignalController(ABC):
             gamma_amortize=self.run_config.gamma_amortize,
             d_max_s=self.run_config.d_max_s,
             tau_v2x_s=self.run_config.tau_v2x_s,
+            latency_compensation=self.run_config.latency_compensation,
             enable_spillback_gate=self.run_config.enable_spillback_gate,
         )
+        if self.run_config.queue_sensing not in QUEUE_SENSING_MODES:
+            raise ValueError(
+                f"queue_sensing must be one of {QUEUE_SENSING_MODES}; got {self.run_config.queue_sensing!r}"
+            )
+        self._lane_length_cache: dict[str, float] = {}
 
         self.hardware: dict[str, JunctionHardwareTable] = {}
         self.runtime: dict[str, JunctionRuntimeState] = {}
@@ -732,12 +747,21 @@ class BaseSignalController(ABC):
         # Pre-index active vehicle speeds & halted lane counts (for micro-link feeder sensing)
         max_veh_speed_by_lane: dict[str, float] = {}
         halted_veh_by_lane: dict[str, int] = {}
+        sensing = self.run_config.queue_sensing
+        # (distance to lane end [m], is connected vehicle) per halted civilian, for fusion / v2x_only
+        halted_civ_by_lane: dict[str, list[tuple[float, bool]]] = {}
         for vs in raw_vehicles.values():
             prev = max_veh_speed_by_lane.get(vs.lane_id, 0.0)
             if vs.speed_mps > prev:
                 max_veh_speed_by_lane[vs.lane_id] = vs.speed_mps
-            if vs.speed_mps < 0.5:
+            if vs.speed_mps < _HALTED_SPEED_MPS:
                 halted_veh_by_lane[vs.lane_id] = halted_veh_by_lane.get(vs.lane_id, 0) + 1
+                if sensing != "e2" and vs.vtype_id not in EV_VTYPE_IDS:
+                    dist_end = max(0.0, self._lane_length_m(vs.lane_id) - vs.lane_pos_m)
+                    is_cv = is_cv_equipped(
+                        vs.veh_id, self.run_config.seed, self.run_config.v2x_penetration
+                    )
+                    halted_civ_by_lane.setdefault(vs.lane_id, []).append((dist_end, is_cv))
 
         ev_approach_lanes: set[str] = {ev.lane_id for ev in raw_evs.values() if ev.lane_id}
 
@@ -825,6 +849,13 @@ class BaseSignalController(ABC):
                         for lid in jmeta.route_to_lanes.get(r_id, ())
                     )
 
+                if sensing != "e2":
+                    q_veh = self._sensed_queue_count(
+                        approach_lanes=jmeta.route_to_lanes.get(r_id, ()),
+                        feeder_lanes=fb_lanes,
+                        halted_civ_by_lane=halted_civ_by_lane,
+                    )
+
                 down_dets = jmeta.route_to_downstream_e2.get(r_id, ())
                 if down_dets:
                     down_vehs = float(
@@ -866,6 +897,42 @@ class BaseSignalController(ABC):
             telemetry_by_tls[tls_id] = rt_map
 
         return telemetry_by_tls, persons_in_crosswalks_by_tls
+
+    def _lane_length_m(self, lane_id: str) -> float:
+        length = self._lane_length_cache.get(lane_id)
+        if length is None:
+            try:
+                length = float(self.net.getLane(lane_id).getLength())
+            except Exception:  # noqa: BLE001 - internal/unknown lanes are never approach lanes
+                length = 0.0
+            self._lane_length_cache[lane_id] = length
+        return length
+
+    def _sensed_queue_count(
+        self,
+        approach_lanes: Sequence[str],
+        feeder_lanes: Sequence[str],
+        halted_civ_by_lane: Mapping[str, Sequence[tuple[float, bool]]],
+    ) -> int:
+        """Queue count C_r under `fusion` or `v2x_only` sensing (M4 penetration sweep).
+
+        fusion  : near-stopbar zone on the approach lanes sees every halted vehicle (fixed
+                  detector); beyond the zone and on upstream feeder lanes only connected
+                  vehicles are visible.
+        v2x_only: only connected vehicles are visible anywhere.
+        """
+        zone_m = float(self.run_config.cv_detector_zone_m)
+        fusion = self.run_config.queue_sensing == "fusion"
+        count = 0
+        for lid in approach_lanes:
+            for dist_end, is_cv in halted_civ_by_lane.get(lid, ()):
+                if is_cv or (fusion and dist_end <= zone_m + _EPS):
+                    count += 1
+        for lid in feeder_lanes:
+            if lid in approach_lanes:
+                continue
+            count += sum(1 for _, is_cv in halted_civ_by_lane.get(lid, ()) if is_cv)
+        return count
 
     def _terminating_kinematics(
         self,

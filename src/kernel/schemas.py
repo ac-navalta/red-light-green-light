@@ -51,6 +51,7 @@ class KernelConfig:
     hcm_sat_flow_vphpl: float = 1900.0
     min_ev_speed_floor_mps: float = 2.0
     tau_v2x_s: float = 0.0
+    latency_compensation: bool = True  # DD* += tau_V2X * EVS (Delta_comm); False = uncompensated
     spillback_occ_threshold: float = 0.75
     spillback_clear_threshold: float = 0.60
     spillback_lock_threshold: float = 0.90

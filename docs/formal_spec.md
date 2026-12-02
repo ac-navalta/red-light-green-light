@@ -160,6 +160,15 @@ OUTPUT:
 
 **R1 — Edge-Triggered, Level-Held IRQ (stop-line latch).** `DD*` is an *edge trigger*: it decides **when** an EV's IRQ is raised. Once raised, the IRQ is *level-held* until the EV clears the stop line ($d_{\text{stop}} < 0$) or is no longer reported for junction $j$, matching the FSM transition `EV_PREEMPT_ISR → DEBT_RECOVERY / NORMAL_GREEDY : All EVs cleared stop-line` (Section 2) and the successor-ISR lock (Routine 2, Rule 3). Without the latch, $C$ (the E2 jam count) drops to $0$ as soon as the queue ahead of the EV starts discharging. $DD^*$ then collapses to $r_{cs} \cdot EVS$ (about $94\text{ m}$ on Testbed A) while the EV is still behind the moving platoon, and the ISR is released prematurely. The post-ISR debt re-evaluation can then divert the junction to the cross street and force the re-triggered ISR to wait a full $G_{\min}$ + pedestrian clearance + $Y + AR$ cycle (M3 diagnostic, Testbed A `vc_082/burst_3ev/ped_los_e/seed 42`). `latched_j` is the **union** of every EV that has entered $DD^*$ at $j$, not only the arbiter winner, so a preempted Tier-2 EV remains latched as the successor ISR. The latch adds $\mathcal{O}(K_{\text{EV}})$ set operations per step and leaves Theorem 2 unchanged.
 
+**Latency compensation $\Delta_{\text{comm}}$ (RQ4).** Write $DD^* = ET^* \cdot EVS + \Delta_{\text{comm}}$. The compensated kernel (default) uses $\Delta_{\text{comm}} = \tau_{\text{V2X}} \cdot EVS$; the uncompensated control uses $\Delta_{\text{comm}} = 0$ (`latency_compensation = False`). A BSM received $\tau_{\text{V2X}}$ late reports the EV about $\tau_{\text{V2X}} \cdot v$ farther upstream. With $v \ge EVS$, the compensated trigger therefore fires at the same true distance as with $\tau_{\text{V2X}} = 0$, while the uncompensated trigger fires $\tau_{\text{V2X}} \cdot v$ late. At $\Delta t = 1.0\text{ s}$, sub-tick latencies enter only as this continuous position offset. At $\Delta t = 0.5\text{ s}$, $\tau_{\text{V2X}} = 500\text{ ms}$ is a whole-tick FIFO delay of the entire EV state, including presence and stop-line clearance.
+
+**Queue sensing $C_r$ (RQ4 penetration).**
+- `e2` (default, M1–M3): fixed E2 jam/halting counts.
+- `fusion`: a near-stopbar fixed zone (default $80\text{ m}$) counts every halted vehicle; upstream of the zone, only halted connected vehicles (BSM) are counted, at penetration $p$.
+- `v2x_only`: only halted connected vehicles are counted.
+
+Connected-vehicle membership is a deterministic per-seed hash, so it is identical across controllers (paired CRN).
+
 ---
 
 ### 3.2 Routine 2: `MixedCriticality_EV_Arbiter` (Pillar 3)

@@ -42,6 +42,10 @@ class ControllerRunConfig:
     v2x_penetration: float = 1.0
     enable_spillback_gate: bool = True
     seed: int = 42
+    # M4 sensitivity knobs (defaults reproduce the verified M3 behaviour exactly)
+    latency_compensation: bool = True  # Pillar 1 DD* adds Delta_comm = tau_V2X * EVS
+    queue_sensing: str = "e2"          # "e2" | "fusion" | "v2x_only" (see BaseSignalController)
+    cv_detector_zone_m: float = 80.0   # Near-stopbar fixed-detector zone for "fusion" sensing
 
 
 @dataclass(frozen=True)

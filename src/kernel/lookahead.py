@@ -113,7 +113,8 @@ def evaluate_lookahead_and_spillback(
             queued_vehicles=queued_c,
             ev_speed_mps=v_eff,
             r_cs_s=r_cs_s,
-            tau_v2x_s=cfg.tau_v2x_s,
+            # Delta_comm = tau_V2X * EVS latency compensation (0 when uncompensated, M4 RQ4 sweep)
+            tau_v2x_s=cfg.tau_v2x_s if cfg.latency_compensation else 0.0,
             config=cfg,
         )
 
