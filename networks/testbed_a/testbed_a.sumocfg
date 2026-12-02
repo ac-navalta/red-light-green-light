@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<configuration>
+  <input>
+    <net-file value="testbed_a.net.xml" />
+    <additional-files value="e2.add.xml" />
+  </input>
+  <time>
+    <begin value="0" />
+    <end value="4200" />
+    <step-length value="1.0" />
+  </time>
+  <processing>
+    <pedestrian.model value="striping" />
+    <collision.check-junctions value="true" />
+    <collision.action value="warn" />
+  </processing>
+</configuration>
