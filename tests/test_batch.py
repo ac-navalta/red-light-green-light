@@ -142,10 +142,11 @@ def test_run_batch_spawn_pool_end_to_end_with_pruning(tmp_path: Path) -> None:
     assert (sd / f"{job.run_key}.kernel_summary.json").exists()
     assert not (sd / f"{job.run_key}.emission.xml").exists()  # Always cleaned after metrics
     assert not (sd / f"{job.run_key}.e2.xml").exists()        # Private detector dump removed
-    if rec["status"] == "ok":
-        assert rec["pruned_raw"] is True
-        for ext in ("tripinfo.xml", "personinfo.xml", "queue.xml", "kernel.csv"):
-            assert not (sd / f"{job.run_key}.{ext}").exists()
+    # Seed 1002 != keep_raw_seed: raw logs pruned whether the run is ok or flagged
+    assert rec["pruned_raw"] is True
+    for ext in ("tripinfo.xml", "personinfo.xml", "queue.xml", "kernel.csv"):
+        assert not (sd / f"{job.run_key}.{ext}").exists()
+    assert (sd / f"{job.run_key}.errors.log").exists()  # audit evidence is never pruned
     import csv
 
     with (tmp_path / "manifest.csv").open(newline="", encoding="utf-8") as fh:

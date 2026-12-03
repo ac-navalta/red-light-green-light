@@ -399,9 +399,12 @@ def execute_run(
         # Private E2 detector dump is never analysed (E2 state is read live via TraCI)
         e2_out.unlink(missing_ok=True)
 
+        # Flagged runs are pruned too: their metrics, kernel summary, audit flags, errors.log and
+        # stat.xml are persisted, and any run is deterministically replayable from its paired
+        # route file + seed. Only `keep_raw_seed` (and errored runs) keep the verbose raw logs.
         if (
             prune_raw_after_metrics
-            and record["status"] == "ok"
+            and record["status"] in ("ok", "flagged")
             and (keep_raw_seed is None or job.seed != keep_raw_seed)
             and job.metrics_path(root).exists()
             and Path(outputs["kernel_summary"]).exists()
