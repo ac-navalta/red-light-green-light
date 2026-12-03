@@ -24,10 +24,12 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.analysis.kpis import PRIMARY_KPIS, collect_kpi_rows  # noqa: E402
 from src.analysis.replication import (  # noqa: E402
+    FIXED_N_RATIONALE,
     N_FLOOR,
     PILOT_SEEDS,
     REL_TOL,
     T_CRIT_PILOT,
+    fixed_n_evidence,
     lock_n_per_scenario,
     size_cells,
 )
@@ -59,6 +61,10 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--keep-raw-seed", type=int, default=1001)
     p.add_argument("--calibration-file", type=Path, default=DEFAULT_CALIBRATION)
     p.add_argument("--contention", type=float, default=1.5)
+    p.add_argument("--lock-fixed-n", type=int, default=None,
+                   help="Lock a fixed N paired seeds for every scenario (M4 decision: 30). The FHWA "
+                        "per-scenario N stays in locked_N.json as reported, not enforced. An existing "
+                        "fixed lock is preserved on re-aggregation unless this flag gives a new N.")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Enumerate jobs and estimate budget only.")
     mode.add_argument("--calibrate-timing", action="store_true", help="Time 1 sequential run per testbed.")
@@ -100,7 +106,7 @@ def aggregate(jobs: list[RunJob], args: argparse.Namespace, beta: float, beta_so
     pd.DataFrame([c.__dict__ for c in cells]).to_csv(out / "replication_sizing.csv", index=False)
     locked = lock_n_per_scenario(cells, expected_controllers=CONTROLLER_NAMES)
     n_complete = sum(1 for v in locked.values() if v["complete"])
-    payload = {
+    fhwa = {
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "formula": "N = max(30, ceil((t * s / tol)^2)), tol = max(0.05 * x_bar, abs_floor)",
         "t_crit": T_CRIT_PILOT,
@@ -116,9 +122,50 @@ def aggregate(jobs: list[RunJob], args: argparse.Namespace, beta: float, beta_so
         "N_max_over_scenarios": max((v["N"] for v in locked.values() if v["N"] is not None), default=None),
         "scenarios": locked,
     }
-    (out / "locked_N.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    lock_path = out / "locked_N.json"
+    prev = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.exists() else {}
+    n_fixed = args.lock_fixed_n
+    if n_fixed is None and prev.get("lock_mode") == "fixed_paired_crn":
+        n_fixed = int(prev["N"])
+    if n_fixed is not None and n_complete != len(locked):
+        print(f"ERROR: a fixed N needs a complete pilot ({n_complete}/{len(locked)} scenarios); "
+              f"{lock_path} left unchanged.", file=sys.stderr)
+        return
+    if n_fixed is not None:
+        first = min(args.seeds)
+        seeds = list(range(first, first + n_fixed))
+        if not set(args.seeds) <= set(seeds):
+            raise ValueError(f"pilot seeds {args.seeds} must be the first seeds of the fixed-N list")
+        same = prev.get("lock_mode") == "fixed_paired_crn" and int(prev.get("N", -1)) == n_fixed
+        payload: dict[str, object] = {
+            "lock_mode": "fixed_paired_crn",
+            "N": n_fixed,
+            "seeds": seeds,
+            "locked_utc": prev.get("locked_utc") if same else fhwa["generated_utc"],
+            "generated_utc": fhwa["generated_utc"],
+            "beta_gw_rtos": beta,
+            "beta_source": beta_source,
+            "scenarios_total": len(locked),
+            "controllers": list(CONTROLLER_NAMES),
+            "runs_total": n_fixed * len(locked) * len(CONTROLLER_NAMES),
+            "runs_reused_from_pilot": len(args.seeds) * len(locked) * len(CONTROLLER_NAMES),
+            "deviation": ".claude/rules/stats-verification.md section 1 prescribes N = max(30, N_mm) per "
+                         "scenario; the fixed N replaces it by explicit user decision (M4). The FHWA "
+                         "per-scenario values are kept below as reported, not enforced.",
+            "rationale": list(FIXED_N_RATIONALE),
+            "evidence": fixed_n_evidence(cells, rows, n_fixed),
+            "fhwa_sizing_reported_not_enforced": fhwa,
+        }
+    else:
+        payload = {"lock_mode": "fhwa_per_scenario", **fhwa}
+    lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(f"[pilot] {len(rows)} KPI rows -> {out / 'pilot_runs.csv'}")
-    print(f"[pilot] sizing -> {out / 'replication_sizing.csv'}; locked N ({n_complete}/{len(locked)} complete) -> {out / 'locked_N.json'}")
+    print(f"[pilot] sizing -> {out / 'replication_sizing.csv'}; FHWA N ({n_complete}/{len(locked)} complete) "
+          f"and lock -> {lock_path}")
+    if n_fixed is not None:
+        print(f"[pilot] LOCKED fixed N = {n_fixed} paired seeds {seeds[0]}-{seeds[-1]} for all {len(locked)} "
+              f"scenarios ({payload['runs_total']} runs, {payload['runs_reused_from_pilot']} reused from the "
+              "pilot). FHWA per-scenario N below is reported, not enforced:")
     for key, v in locked.items():
         print(f"  {key:45s} N={v['N']}  binding={v['binding_controller']}/{v['binding_kpi']} "
               f"(N_mm={v['n_mm_max']}, CV={v['binding_cv']})  flagged_runs={v['n_flagged_runs']}")

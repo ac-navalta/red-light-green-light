@@ -155,3 +155,78 @@ def lock_n_per_scenario(
             ),
         }
     return locked
+
+
+# ------------------------------------------------------------------------------------------
+# Fixed, compute-bounded N (M4 decision): every scenario uses the same N paired CRN seeds.
+# ------------------------------------------------------------------------------------------
+
+FIXED_N_RATIONALE: tuple[str, ...] = (
+    "Fixed N paired common-random-number seeds for every scenario and controller (user decision, M4).",
+    "The FHWA Vol. III per-scenario rule (N = max(30, max N_mm)) is reported, not enforced: it is "
+    "driven by a few cells whose 4-seed pilot SD comes from a single gridlocked seed or from a "
+    "zero-inflated / bimodal ev_waiting_s distribution, and its total exceeds the compute budget.",
+    "Typical cells already need N_mm <= N: see evidence.n_mm_by_kpi (medians) and "
+    "evidence.share_cells_n_mm_le_N.",
+    "Paired CRN across all 8 controllers is retained so M5 comparisons use paired differences.",
+    "Precision is reported per cell after M5 (t-based 95% CI with N seeds) instead of assumed.",
+)
+
+
+def fixed_n_evidence(
+    cells: Sequence[SizingCell],
+    rows: Iterable[Mapping[str, Any]],
+    n_fixed: int,
+    top_k: int = 5,
+    zero_s: float = 1.0,
+    large_s: float = 10.0,
+) -> dict[str, Any]:
+    """Pilot statistics that justify (or contradict) a fixed N, computed from the sizing cells and runs.
+
+    - `n_mm_by_kpi`: median / p90 / max N_mm and the share of cells with N_mm <= n_fixed, per KPI.
+    - `largest_cells`: the top-k N_mm cells per KPI with their per-seed values and run status, so a
+      single gridlocked seed or a zero-inflated EV wait is visible.
+    - `ev_waiting_mixed_cells`: cells with at least one seed below `zero_s` and one above `large_s`.
+    """
+    usable = [c for c in cells if c.n_mm is not None]
+    values: dict[tuple[str, str, str, str], list[tuple[int, float, str]]] = defaultdict(list)
+    for r in rows:
+        key = (str(r["testbed"]), str(r["scenario"]), str(r["controller"]), str(r["kpi"]))
+        values[key].append((int(r["seed"]), float(r["value"]), str(r.get("status", ""))))
+
+    by_kpi: dict[str, Any] = {}
+    largest: dict[str, list[dict[str, Any]]] = {}
+    for kpi in sorted({c.kpi for c in usable}):
+        grp = [c for c in usable if c.kpi == kpi]
+        arr = np.array([c.n_mm for c in grp], dtype=float)
+        by_kpi[kpi] = {
+            "n_cells": int(arr.size),
+            "median": float(np.median(arr)),
+            "p90": float(np.quantile(arr, 0.9)),
+            "max": int(arr.max()),
+            "share_cells_n_mm_le_N": round(float((arr <= n_fixed).mean()), 4),
+        }
+        largest[kpi] = []
+        for c in sorted(grp, key=lambda c: (-int(c.n_mm or 0), c.testbed, c.scenario, c.controller))[:top_k]:
+            seeds = sorted(values.get((c.testbed, c.scenario, c.controller, c.kpi), []))
+            largest[kpi].append({
+                "cell": f"{c.testbed}/{c.scenario}/{c.controller}", "n_mm": c.n_mm, "cv": c.cv,
+                "seed_values": {str(s): round(v, 3) for s, v, _ in seeds},
+                "seed_status": {str(s): st for s, _, st in seeds},
+            })
+
+    mixed = []
+    for (tb, scn, ctrl, kpi), seeds in sorted(values.items()):
+        if kpi != "ev_waiting_s":
+            continue
+        vals = [v for _, v, _ in seeds]
+        if vals and min(vals) < zero_s and max(vals) > large_s:
+            mixed.append(f"{tb}/{scn}/{ctrl}")
+    n_ew = sum(1 for k in values if k[3] == "ev_waiting_s")
+    return {
+        "n_fixed": int(n_fixed),
+        "n_mm_by_kpi": by_kpi,
+        "largest_cells": largest,
+        "ev_waiting_mixed_cells": {"rule": f"min seed < {zero_s:g} s and max seed > {large_s:g} s",
+                                   "count": len(mixed), "of_cells": n_ew, "cells": mixed},
+    }

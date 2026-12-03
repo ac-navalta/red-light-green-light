@@ -11,6 +11,7 @@ import pytest
 from src.analysis.kpis import collect_kpi_rows
 from src.analysis.replication import (
     T_CRIT_PILOT,
+    fixed_n_evidence,
     lock_n_per_scenario,
     required_replications,
     size_cells,
@@ -73,6 +74,21 @@ def test_size_cells_and_lock_binding_cell() -> None:
         "testbed_a/s1"]["N"] is None
     partial = size_cells([r for r in rows if r["seed"] != 1004])
     assert lock_n_per_scenario(partial)["testbed_a/s1"]["N"] is None
+
+
+def test_fixed_n_evidence_reports_outliers_and_mixed_ev_wait() -> None:
+    """Fixed-N lock evidence: per-KPI N_mm spread, the outlier seed values, zero-inflated EV wait."""
+    rows = _rows({"GW_RTOS": [100, 102, 98, 100], "B1_FT": [100, 104, 400, 98]}, "civ_wait_mean_s")
+    rows += _rows({"GW_RTOS": [0.0, 40.0, 0.0, 0.0], "B1_FT": [50, 52, 48, 50]}, "ev_waiting_s")
+    cells = size_cells(rows)
+    ev = fixed_n_evidence(cells, rows, n_fixed=30, top_k=1)
+    assert ev["n_fixed"] == 30
+    civ = ev["n_mm_by_kpi"]["civ_wait_mean_s"]
+    assert civ["n_cells"] == 2 and civ["share_cells_n_mm_le_N"] == 0.5  # GW tiny, B1 gridlock seed huge
+    top = ev["largest_cells"]["civ_wait_mean_s"][0]
+    assert top["cell"] == "testbed_a/s1/B1_FT" and top["seed_values"]["1003"] == 400.0
+    assert ev["ev_waiting_mixed_cells"]["count"] == 1
+    assert ev["ev_waiting_mixed_cells"]["cells"] == ["testbed_a/s1/GW_RTOS"]
 
 
 def test_collect_kpi_rows_paired_t_settle_from_sidecars(tmp_path: Path) -> None:
