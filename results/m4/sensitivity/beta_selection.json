@@ -1,7 +1,7 @@
 {
   "beta": 2.0,
   "rule": "argmin mean max_phase_starvation over beta in {0.5, 1, 2} subject to EV travel time <= 1.05 x best admissible EV time; tie-break: lower civilian mean wait, then lower beta. Means are equal-weighted over the 8 stress scenarios and paired seeds 1001-1010.",
-  "best_admissible_ev_duration_s": 345.98333124999994,
+  "best_admissible_ev_duration_s": 345.74583,
   "feasible_betas": [
     0.5,
     1.0,
@@ -9,32 +9,32 @@
   ],
   "table": {
     "0.25": {
-      "civ_wait_mean_s": 101.1802025,
-      "ev_duration_s": 345.2125,
-      "max_starvation_s": 214.6
+      "civ_wait_mean_s": 101.16020875,
+      "ev_duration_s": 345.175,
+      "max_starvation_s": 214.8375
     },
     "0.5": {
-      "civ_wait_mean_s": 102.62057750000001,
-      "ev_duration_s": 345.98333124999994,
-      "max_starvation_s": 183.075
+      "civ_wait_mean_s": 102.49675125000002,
+      "ev_duration_s": 345.74583,
+      "max_starvation_s": 183.0625
     },
     "1.0": {
-      "civ_wait_mean_s": 106.95644124999998,
-      "ev_duration_s": 347.60416875,
-      "max_starvation_s": 166.1625
+      "civ_wait_mean_s": 106.98207249999999,
+      "ev_duration_s": 347.77916999999997,
+      "max_starvation_s": 166.2375
     },
     "2.0": {
-      "civ_wait_mean_s": 115.92523124999998,
-      "ev_duration_s": 354.25416375,
-      "max_starvation_s": 154.175
+      "civ_wait_mean_s": 115.91961624999999,
+      "ev_duration_s": 354.6624975,
+      "max_starvation_s": 153.975
     },
     "4.0": {
-      "civ_wait_mean_s": 122.29066375,
-      "ev_duration_s": 357.645835,
-      "max_starvation_s": 151.55
+      "civ_wait_mean_s": 122.24484875,
+      "ev_duration_s": 357.20416874999995,
+      "max_starvation_s": 151.6375
     }
   },
-  "generated_utc": "2026-12-02T18:51:13+00:00",
+  "generated_utc": "2026-12-03T10:14:08+00:00",
   "seeds": [
     1001,
     1002,
