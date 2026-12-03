@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import random
 from pathlib import Path
@@ -124,7 +125,8 @@ def test_downstream_spillback_gate_and_a2_ablation() -> None:
             route_id=1,
             queued_vehicles=8,
             downstream_vehicles=18,
-            downstream_occupancy=0.78,
+            downstream_occupancy=0.60,  # raw E2 body coverage (caps at 0.667; not the gate signal)
+            downstream_jam_ratio=0.78,  # Pillar 3 spatial queue-storage ratio
         )
     }
     ev = ApproachingEV(
@@ -147,6 +149,17 @@ def test_downstream_spillback_gate_and_a2_ablation() -> None:
     assert len(irqs_on) == 1
     assert len(cascades_on) == 1
     assert cascades_on[0].target_junction_id == "TLS_J2"
+
+    # The gate reads the spatial jam ratio only: high raw occupancy with no standing queue is inert
+    occ_only = {1: dataclasses.replace(telemetry[1], downstream_occupancy=0.95, downstream_jam_ratio=0.0)}
+    _, cascades_occ_only = evaluate_lookahead_and_spillback(
+        junction_id="TLS_J1",
+        approaching_evs=[ev],
+        telemetry_by_route=occ_only,
+        r_cs_s=5.0,
+        config=KernelConfig(enable_spillback_gate=True, spillback_occ_threshold=0.75),
+    )
+    assert cascades_occ_only == []
 
     # Downstream kernel enters PRE_FLUSH_IRQ when receiving cascade request
     downstream_kernel = GreenWaveKernel(tls_id="TLS_J2", initial_phase_id=2)
@@ -604,7 +617,7 @@ def test_kernel_edge_latency_under_10ms() -> None:
             route_id=r,
             queued_vehicles=(r * 3) % 17,
             downstream_vehicles=(r * 2) % 9,
-            downstream_occupancy=0.45 + 0.02 * (r % 10),
+            downstream_jam_ratio=0.45 + 0.02 * (r % 10),
             approach_speed_mps=40.0 / 3.6,
             approach_grade=-0.05 if r in (1, 9) else 0.0,
         )

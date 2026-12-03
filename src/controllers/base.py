@@ -48,6 +48,8 @@ from src.telemetry.kernel_logger import KernelLogRow, KernelTelemetryLogger
 
 _EPS = 1e-9
 _HALTED_SPEED_MPS = 0.5
+# SUMO E2 default halting-speed threshold for jams (5 km/h); used for the Pillar 3 lane fallback
+_JAM_HALT_SPEED_MPS = 5.0 / 3.6
 # Queue sensing modes (M4 RQ4 penetration sweep). "e2" is the verified M1-M3 default.
 #   e2       : fixed E2 jam/halting counts (+ halted-vehicle fallback on detector-less micro-links)
 #   fusion   : fixed near-stopbar detector zone (cv_detector_zone_m) counts ALL halted vehicles;
@@ -249,6 +251,24 @@ def _bfs_upstream_feeder_lanes(
                         fl_len = float(net.getLane(fl).getLength())
                         frontier.append((fl, dist + fl_len))
     return tuple(collected)
+
+
+def spatial_jam_ratio(
+    out_lanes: Sequence[tuple[str, float]],
+    standstill_m_by_lane: Mapping[str, float],
+) -> float:
+    """Pillar 3 lane fallback for receiving links without E2 detectors.
+
+    Returns max over the receiving lanes of min(1, standing-queue length / lane length), where the
+    standing-queue length of a lane is the sum of (length + minGap) of its halted vehicles (speed
+    below SUMO's 5 km/h jam threshold). This mirrors E2 `jamLengthMeters / detector length`.
+    """
+    best = 0.0
+    for lane_id, lane_len in out_lanes:
+        if lane_len <= 0.0:
+            continue
+        best = max(best, min(1.0, standstill_m_by_lane.get(lane_id, 0.0) / lane_len))
+    return best
 
 
 def _extract_hardware_table(
@@ -626,6 +646,11 @@ class BaseSignalController(ABC):
                 last_emitted_state_str="",
             )
 
+        # Pillar 3 lane fallback: receiving (outgoing, non-internal) lanes of every vehicular route
+        self._route_out_lanes: dict[tuple[str, int], tuple[tuple[str, float], ...]] = (
+            self._build_route_out_lanes()
+        )
+
         # Cross-junction route mapping for downstream spillback pre-flush cascades
         self.downstream_flushing_route_by_junction: dict[tuple[str, int], int] = (
             self._build_downstream_flush_route_map()
@@ -669,6 +694,20 @@ class BaseSignalController(ABC):
                         seen.add(det_id)
                         ordered.append(det_id)
         return ordered
+
+    def _build_route_out_lanes(self) -> dict[tuple[str, int], tuple[tuple[str, float], ...]]:
+        """Map `(tls_id, route_id)` -> ((receiving lane id, lane length m), ...) from net connections."""
+        acc: dict[tuple[str, int], dict[str, float]] = {}
+        for tls_id in self.all_tls_ids:
+            hw = self.hardware[tls_id]
+            for _in_lane, out_lane, link_idx in self.net.getTLSSecure(tls_id).getConnections():
+                r_id = hw.link_to_route.get(int(link_idx))
+                if r_id is None or r_id in hw.crossing_route_ids:
+                    continue
+                if out_lane.getEdge().getFunction() != "":
+                    continue
+                acc.setdefault((tls_id, int(r_id)), {})[out_lane.getID()] = float(out_lane.getLength())
+        return {key: tuple(sorted(lanes.items())) for key, lanes in acc.items()}
 
     def _build_downstream_flush_route_map(self) -> dict[tuple[str, int], int]:
         """Map `(target_tls_id, upstream_route_id)` -> corridor route_id at `target_tls_id`."""
@@ -747,6 +786,7 @@ class BaseSignalController(ABC):
         # Pre-index active vehicle speeds & halted lane counts (for micro-link feeder sensing)
         max_veh_speed_by_lane: dict[str, float] = {}
         halted_veh_by_lane: dict[str, int] = {}
+        standstill_m_by_lane: dict[str, float] = {}  # Pillar 3 lane fallback (jam length)
         sensing = self.run_config.queue_sensing
         # (distance to lane end [m], is connected vehicle) per halted civilian, for fusion / v2x_only
         halted_civ_by_lane: dict[str, list[tuple[float, bool]]] = {}
@@ -754,6 +794,10 @@ class BaseSignalController(ABC):
             prev = max_veh_speed_by_lane.get(vs.lane_id, 0.0)
             if vs.speed_mps > prev:
                 max_veh_speed_by_lane[vs.lane_id] = vs.speed_mps
+            if vs.speed_mps < _JAM_HALT_SPEED_MPS:
+                standstill_m_by_lane[vs.lane_id] = standstill_m_by_lane.get(
+                    vs.lane_id, 0.0
+                ) + self.backend.vtype_spacing_m(vs.vtype_id)
             if vs.speed_mps < _HALTED_SPEED_MPS:
                 halted_veh_by_lane[vs.lane_id] = halted_veh_by_lane.get(vs.lane_id, 0) + 1
                 if sensing != "e2" and vs.vtype_id not in EV_VTYPE_IDS:
@@ -871,9 +915,17 @@ class BaseSignalController(ABC):
                         ),
                         default=0.0,
                     )
+                    # Pillar 3: spatial queue storage (raw occupancy caps at L/(L+MG) = 0.667)
+                    down_jam = max(
+                        (e2_readings[d].jam_ratio if d in e2_readings else 0.0 for d in down_dets),
+                        default=0.0,
+                    )
                 else:
                     down_vehs = 0.0
                     down_occ = 0.0
+                    down_jam = spatial_jam_ratio(
+                        self._route_out_lanes.get((tls_id, int(r_id)), ()), standstill_m_by_lane
+                    )
 
                 lanes_for_route = jmeta.route_to_lanes.get(r_id, ())
                 base_speed = float(jmeta.route_speeds_mps.get(r_id, hw.default_veh_speed_mps))
@@ -892,6 +944,7 @@ class BaseSignalController(ABC):
                     downstream_occupancy=down_occ,
                     approach_speed_mps=eff_speed,
                     approach_grade=eff_grade,
+                    downstream_jam_ratio=down_jam,
                 )
 
             telemetry_by_tls[tls_id] = rt_map

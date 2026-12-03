@@ -21,7 +21,7 @@ Consider a signalized arterial network $\mathcal{G} = (\mathcal{J}, \mathcal{L})
 | $s_0, h_s, l_1$ | $1900\text{ pc/h/ln}, 1.8947\text{ s}, 2.0\text{ s}$ | HCM 7th Ed. base saturation flow rate, saturation headway ($3600 / 1900$), and start-up lost time |
 | $r_{cs}$ | $Y + AR\text{ (s)}$ | Context-switch clearance overhead (Yellow + All-Red) |
 | $\tau_{\text{V2X}}$ | $[0, 0.5]\text{ s}$ | End-to-end V2X communication + edge processing latency |
-| $\theta_{\text{spill}}, \theta_{\text{lock}}$ | $[0.70, 0.80], 0.90$ | Downstream E2 occupancy threshold for cascaded pre-flush IRQ ($\theta_{\text{spill}}$) and Priority-Ceiling release hold ($\theta_{\text{lock}}$) |
+| $\theta_{\text{spill}}, \theta_{\text{lock}}$ | $0.75, 0.90$ | Downstream **spatial jam ratio** $\rho_{j+1}$ threshold for cascaded pre-flush IRQ ($\theta_{\text{spill}}$, blueprint band $[0.70, 0.80]$) and Priority-Ceiling release hold ($\theta_{\text{lock}}$) |
 | $G_{\min}$ | $7.0\text{ s}$ | Driver-expectancy mandatory minimum green interval (ITE / NCHRP 812) |
 | $t_r, a, g, G_{\text{grade}}$ | $1.0\text{ s}, 3.05\text{ m/s}^2, 9.81\text{ m/s}^2, \mathbb{R}$ | Perception-reaction time, comfortable deceleration, gravitational acceleration, and approach decimal grade ($-0.05$ for $-5\%$ downhill) |
 | $W$ | $\mathbb{R}^+$ ($14.0\text{ m}$) | Curb-to-curb conflict-zone crossing width |
@@ -49,7 +49,7 @@ stateDiagram-v2
     [*] --> NORMAL_GREEDY
 
     state "Macro-Mode Policy FSM (M_sched)" as Macro {
-        NORMAL_GREEDY --> PRE_FLUSH_IRQ : Downstream Spillback Gate\n(occ_{j+1} >= theta_spill)
+        NORMAL_GREEDY --> PRE_FLUSH_IRQ : Downstream Spillback Gate\n(rho_{j+1} >= theta_spill)
         NORMAL_GREEDY --> EV_PREEMPT_ISR : Local EV enters DD*
         PRE_FLUSH_IRQ --> EV_PREEMPT_ISR : Local EV enters DD*
         PRE_FLUSH_IRQ --> DEBT_RECOVERY : Downstream occ < theta_clear &\nNo active EV, max(D_k) > 0
@@ -115,7 +115,8 @@ ALGORITHM 1: Lookahead_Spillback_Monitor
 INPUT:
     ev_list          : Active EVs approaching junction j, each e = (id, route_r, d_stop, evs, tier, next_j)
     queue_counts[1..P]: Detected upstream queue counts C_r (from V2X + fixed E2 fallback)
-    down_occ[1..P]   : Downstream receiving link E2 occupancy ratios in [0.0, 1.0]
+    down_occ[1..P]   : Downstream receiving-link spatial jam ratios rho_{j+1} in [0.0, 1.0]
+                       (E2 jamLengthMeters / detector length; lane fallback without E2)
     r_cs             : Worst-case context-switch clearance Y + AR at junction j (seconds)
     latched_j        : Persistent set of EV IDs whose IRQ at junction j is latched (R1)
     cfg              : KernelConfig (L_veh=5.0, MG=2.5, S_kin=6.0, l_1=2.0, s_0=1900, tau_V2X, theta_spill)
@@ -158,6 +159,14 @@ OUTPUT:
 30: RETURN (local_irqs, cascade_irqs)
 ```
 
+**Pillar 3 signal: spatial jam ratio $\rho_{j+1}$ (M4 fix).** `down_occ` is the queue-storage fraction of the receiving link, not SUMO's raw E2 occupancy. Raw E2 occupancy is the share of the detector covered by vehicle *bodies*. A fully standing queue of passenger cars ($L_{\text{veh}} = 5.0\text{ m}$, $MG = 2.5\text{ m}$) therefore saturates at $L_{\text{veh}} / (L_{\text{veh}} + MG) = 5.0 / 7.5 = 0.667$; an all-EV queue reaches $6.5 / 9.0 = 0.722$. Both are below $\theta_{\text{spill}} = 0.75$ and $\theta_{\text{lock}} = 0.90$. Before the fix the gate could not fire, and the M4 pilot showed `A2_NoSpillback` producing identical KPIs to `GW_RTOS` in all 144 scenario-seed pairs, with 0 cascades and 0 `PRE_FLUSH_IRQ` ticks. The kernel now uses
+
+$$\rho_{j+1} = \max_{d \in E2(j+1)} \min\!\left(1, \frac{\text{jamLengthMeters}_d}{\text{length}_d}\right),$$
+
+which reaches $1.0$ when the detector is fully stored and matches the RQ3 spillback-rate definition (queue length $/$ lane length). On receiving links without an E2 detector (Testbed B micro-links), $\rho_{j+1} = \max_{\ell} \min\big(1, \sum_{v \in \text{halted}(\ell)} (L_v + MG_v) / \text{len}_\ell\big)$ over the receiving lanes $\ell$. Here "halted" means below SUMO's $5\text{ km/h}$ jam threshold. **Shared sensing fix (fairness).** The `B5_SDTLP` baseline's downstream-density pre-trigger (Bagheri et al., 2024: pre-trigger the next two junctions when density $> 70\%$) had the same defect, because $0.70 > 0.667$. It now reads the same $\rho_{j+1}$ signal, including the lane fallback, so neither controller is limited by the raw-occupancy ceiling. Raw E2 occupancy is still recorded as `downstream_occupancy` for reference, and no controller decision reads it. The thresholds are unchanged: $\theta_{\text{spill}} = 0.75$, $\theta_{\text{lock}} = 0.90$, and B5's $0.70$.
+
+On Testbed A's regular $300\text{ m}$ spacing, an EV whose receiving link is stored ($\rho \ge 0.75$) is already inside $DD^*$ of junction $j+1$, so the cascade arrives while $j+1$ is in `EV_PREEMPT_ISR` and the EV ISR takes precedence (Section 2 priority order). `PRE_FLUSH_IRQ` therefore activates mainly on Testbed B's irregular link lengths. M4 Option-2 probe, `vc_105`, seeds 1001–1004: 64 cascades in 6 of 16 runs; `PRE_FLUSH_IRQ` in 2 of 8 Testbed B runs and 0 of 8 Testbed A runs.
+
 **R1 — Edge-Triggered, Level-Held IRQ (stop-line latch).** `DD*` is an *edge trigger*: it decides **when** an EV's IRQ is raised. Once raised, the IRQ is *level-held* until the EV clears the stop line ($d_{\text{stop}} < 0$) or is no longer reported for junction $j$, matching the FSM transition `EV_PREEMPT_ISR → DEBT_RECOVERY / NORMAL_GREEDY : All EVs cleared stop-line` (Section 2) and the successor-ISR lock (Routine 2, Rule 3). Without the latch, $C$ (the E2 jam count) drops to $0$ as soon as the queue ahead of the EV starts discharging. $DD^*$ then collapses to $r_{cs} \cdot EVS$ (about $94\text{ m}$ on Testbed A) while the EV is still behind the moving platoon, and the ISR is released prematurely. The post-ISR debt re-evaluation can then divert the junction to the cross street and force the re-triggered ISR to wait a full $G_{\min}$ + pedestrian clearance + $Y + AR$ cycle (M3 diagnostic, Testbed A `vc_082/burst_3ev/ped_los_e/seed 42`). `latched_j` is the **union** of every EV that has entered $DD^*$ at $j$, not only the arbiter winner, so a preempted Tier-2 EV remains latched as the successor ISR. The latch adds $\mathcal{O}(K_{\text{EV}})$ set operations per step and leaves Theorem 2 unchanged.
 
 **Latency compensation $\Delta_{\text{comm}}$ (RQ4).** Write $DD^* = ET^* \cdot EVS + \Delta_{\text{comm}}$. The compensated kernel (default) uses $\Delta_{\text{comm}} = \tau_{\text{V2X}} \cdot EVS$; the uncompensated control uses $\Delta_{\text{comm}} = 0$ (`latency_compensation = False`). A BSM received $\tau_{\text{V2X}}$ late reports the EV about $\tau_{\text{V2X}} \cdot v$ farther upstream. With $v \ge EVS$, the compensated trigger therefore fires at the same true distance as with $\tau_{\text{V2X}} = 0$, while the uncompensated trigger fires $\tau_{\text{V2X}} \cdot v$ late. At $\Delta t = 1.0\text{ s}$, sub-tick latencies enter only as this continuous position offset. At $\Delta t = 0.5\text{ s}$, $\tau_{\text{V2X}} = 500\text{ ms}$ is a whole-tick FIFO delay of the entire EV state, including presence and stop-line clearance.
@@ -178,7 +187,7 @@ When $|I_{\text{active}}| \ge 2$ conflicting EV interrupts arrive simultaneously
 1. **Key 1 — Criticality Tier ($c_e \in \{1, 2\}$):** Life-Safety Tier 1 ($c_e = 1$, e.g., cardiac ICU ambulance / active structure fire apparatus) strictly preempts Secondary Tier 2 ($c_e = 2$, e.g., non-life-threatening patient transport / support unit).
 2. **Key 2 — Earliest Deadline First ($ETA_e$):** Within identical tiers, select minimum $ETA_e = d_e / \max(v_e, v_{\min})$ (deterministic tie-break by lexicographic `ev_id`).
 3. **Persistent Successor-ISR Lock:** Any unserved competing EV $e' \neq e^*$ is inserted into `successor_isr_queue` so that the instant $e^*$ clears the stop-line ($d_{e^*} < 0$ or exits incoming edge), $\mathcal{M}_{\text{sched}}$ transitions directly `EV_PREEMPT_ISR` $\to$ `EV_PREEMPT_ISR` for $e'$ without reverting to background traffic polling.
-4. **Key 3 — Non-Blocking Priority Ceiling:** If the winning EV's receiving link $j+1$ is completely gridlocked ($\text{occ}_{j+1} \ge \theta_{\text{lock}} = 0.90$) **and** an unblocked compatible flushing or alternative EV phase exists while junction $j+1$ executes `PRE_FLUSH_IRQ`, the arbiter momentarily yields to avoid trapping the EV inside the intersection box.
+4. **Key 3 — Non-Blocking Priority Ceiling:** If the winning EV's receiving link $j+1$ is completely gridlocked ($\rho_{j+1} \ge \theta_{\text{lock}} = 0.90$) **and** an unblocked compatible flushing or alternative EV phase exists while junction $j+1$ executes `PRE_FLUSH_IRQ`, the arbiter momentarily yields to avoid trapping the EV inside the intersection box.
 
 #### Pseudocode
 ```text

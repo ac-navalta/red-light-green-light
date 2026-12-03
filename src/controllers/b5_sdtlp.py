@@ -31,6 +31,16 @@ class B5SDTLPController(BaseSignalController):
         self._irq_time: dict[str, float | None] = {tid: None for tid in self.all_tls_ids}
         self._clear_time: dict[str, float | None] = {tid: None for tid in self.all_tls_ids}
 
+    @staticmethod
+    def downstream_density(tel: ApproachTelemetry | None) -> float:
+        """Bagheri (2024) downstream density for the >70% pre-trigger.
+
+        Reads the shared spatial jam ratio (jamLengthMeters / detector length, or the lane fallback),
+        the same signal as GW_RTOS Pillar 3. Raw E2 occupancy saturates at 5.0 / 7.5 = 0.667 for a
+        standing passenger-car queue and could never exceed 0.70.
+        """
+        return tel.downstream_jam_ratio if tel is not None else 0.0
+
     def on_step_pre_decisions(
         self,
         sim_time: float,
@@ -127,8 +137,7 @@ class B5SDTLPController(BaseSignalController):
                 if view is None or not any(c.ev_id == ev_id for c in candidates_by_tls[tid]):
                     continue
                 tel = telemetry_by_tls[tid].get(view.route_id)
-                down_occ = tel.downstream_occupancy if tel is not None else 0.0
-                if down_occ > self.density_pretrigger_threshold:
+                if self.downstream_density(tel) > self.density_pretrigger_threshold:
                     for nxt_offset in (1, 2):
                         if idx + nxt_offset < len(seq):
                             down_tid = str(seq[idx + nxt_offset][0])

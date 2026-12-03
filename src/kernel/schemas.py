@@ -102,9 +102,12 @@ class ApproachTelemetry:
     queued_vehicles: int
     cost_c: float
     reward_r: float
-    downstream_occupancy: float = 0.0
+    downstream_occupancy: float = 0.0  # raw E2 body coverage (B5_SDTLP density pre-trigger)
     approach_speed_mps: float = 40.0 / 3.6
     approach_grade: float = 0.0
+    # Pillar 3 spatial queue-storage ratio of the receiving link j+1: jamLengthMeters / detector
+    # length (E2), or halted-vehicle standstill length / lane length on links without E2.
+    downstream_jam_ratio: float = 0.0
 
     @classmethod
     def from_counts(
@@ -115,6 +118,7 @@ class ApproachTelemetry:
         downstream_occupancy: float = 0.0,
         approach_speed_mps: float = 40.0 / 3.6,
         approach_grade: float = 0.0,
+        downstream_jam_ratio: float = 0.0,
     ) -> ApproachTelemetry:
         """Construct ApproachTelemetry directly from physical upstream/downstream counts."""
         return cls(
@@ -125,6 +129,7 @@ class ApproachTelemetry:
             downstream_occupancy=float(downstream_occupancy),
             approach_speed_mps=float(approach_speed_mps),
             approach_grade=float(approach_grade),
+            downstream_jam_ratio=float(downstream_jam_ratio),
         )
 
 

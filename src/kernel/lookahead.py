@@ -106,7 +106,9 @@ def evaluate_lookahead_and_spillback(
 
         route_tel = telemetry_by_route.get(ev.route_id)
         queued_c = route_tel.queued_vehicles if route_tel is not None else 0
-        down_occ = route_tel.downstream_occupancy if route_tel is not None else 0.0
+        # Pillar 3 gate signal: spatial jam ratio of receiving link j+1 (not raw E2 occupancy,
+        # which saturates at L / (L + MG) = 0.667 for a standing passenger-car queue).
+        down_occ = route_tel.downstream_jam_ratio if route_tel is not None else 0.0
 
         v_eff = max(float(ev.speed_mps), cfg.min_ev_speed_floor_mps)
         envelope = compute_lookahead_envelope(

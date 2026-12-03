@@ -58,11 +58,25 @@ class E2Reading:
     occupancy_pct: float
     vehicle_count: int
     mean_speed_mps: float
+    jam_length_m: float = 0.0
+    length_m: float = 0.0
 
     @property
     def occupancy_ratio(self) -> float:
-        """Convert SUMO percent occupancy [0, 100] to normalized ratio [0.0, 1.0]."""
+        """Convert SUMO percent occupancy [0, 100] to normalized ratio [0.0, 1.0].
+
+        This is vehicle-body coverage of the detector. A standing queue of passenger cars
+        (length 5.0 m, minGap 2.5 m) saturates at 5.0 / 7.5 = 0.667, so it can never express a
+        fully spilled-back link. Use `jam_ratio` for queue-storage tests.
+        """
         return min(1.0, max(0.0, self.occupancy_pct / 100.0))
+
+    @property
+    def jam_ratio(self) -> float:
+        """Spatial queue-storage ratio [0, 1]: SUMO `jamLengthMeters / detector length`."""
+        if self.length_m <= 0.0:
+            return 0.0
+        return min(1.0, max(0.0, self.jam_length_m / self.length_m))
 
 
 @dataclass(frozen=True)
@@ -117,6 +131,8 @@ class SumoBackend:
         self._active_e2_ids: list[str] = []
         self._active_edge_ids: set[str] = set()
         self._ev_tiers: dict[str, CriticalityTier] = {}
+        self._e2_length_m: dict[str, float] = {}
+        self._vtype_spacing_m: dict[str, float] = {}
         self._veh_vars: tuple[int, ...] = (
             int(tc.VAR_TYPE),
             int(tc.VAR_ROAD_ID),
@@ -130,6 +146,7 @@ class SumoBackend:
             int(tc.LAST_STEP_OCCUPANCY),
             int(tc.LAST_STEP_VEHICLE_NUMBER),
             int(tc.LAST_STEP_MEAN_SPEED),
+            int(tc.JAM_LENGTH_METERS),
         )
 
     def start(self, cmd: Sequence[str], e2_ids: Sequence[str] = ()) -> None:
@@ -147,8 +164,10 @@ class SumoBackend:
         available_e2 = {str(det_id) for det_id in self._conn.lanearea.getIDList()}
         self._active_e2_ids = [str(det_id) for det_id in e2_ids if str(det_id) in available_e2]
 
+        self._e2_length_m = {}
         for det_id in self._active_e2_ids:
             self._conn.lanearea.subscribe(det_id, list(self._e2_vars))
+            self._e2_length_m[det_id] = float(self._conn.lanearea.getLength(det_id))
 
         # Subscribe any vehicles already inserted at t = 0
         for veh_id in self._conn.vehicle.getIDList():
@@ -217,8 +236,19 @@ class SumoBackend:
                 occupancy_pct=float(vals.get(tc.LAST_STEP_OCCUPANCY, 0.0)),
                 vehicle_count=int(vals.get(tc.LAST_STEP_VEHICLE_NUMBER, 0)),
                 mean_speed_mps=float(vals.get(tc.LAST_STEP_MEAN_SPEED, 0.0)),
+                jam_length_m=float(vals.get(tc.JAM_LENGTH_METERS, 0.0)),
+                length_m=self._e2_length_m.get(did, 0.0),
             )
         return readings
+
+    def vtype_spacing_m(self, vtype_id: str) -> float:
+        """Standstill queue spacing (length + minGap) of a vehicle type, cached per run."""
+        key = str(vtype_id)
+        if key not in self._vtype_spacing_m:
+            self._vtype_spacing_m[key] = float(self._conn.vehicletype.getLength(key)) + float(
+                self._conn.vehicletype.getMinGap(key)
+            )
+        return self._vtype_spacing_m[key]
 
     def get_vehicle_and_ev_snapshots(
         self,
