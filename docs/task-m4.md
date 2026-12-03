@@ -33,7 +33,10 @@
   - `N_mm = ceil((3.182 s / tol)^2)`, with `tol = max(0.05 x̄, 1.0 s)` on EV waiting time only.
   - `N = max(30, max N_mm)` per scenario.
   - Sizing uses the core 4 KPIs.
-- [ ] **(User, PowerShell)** Execute the pilot after β* is locked, then commit `locked_N.json` and `replication_sizing.csv`.
+- [x] **(User, PowerShell)** Executed the pilot after the β\* re-lock (1,152 runs, 0 failed).
+- [x] **Fixed N = 30 paired CRN seeds** (user decision; deviation from the per-scenario FHWA rule is recorded in `locked_N.json`).
+  - `run_pilot.py --aggregate-only --lock-fixed-n 30`; the lock persists on re-aggregation.
+  - The raw 4-seed `replication_sizing.csv` is unchanged (byte-identical before and after locking).
 
 ### Sensitivity Sweeps (`scripts/run_sensitivity.py`)
 - [x] **Stage 1:** β ∈ {0.25, 0.5, 1, 2, 4}, with the pre-registered β rule:
@@ -45,8 +48,18 @@
   - τ ∈ {0, 500} ms at dt = 0.5 s.
   - Penetration p ∈ {25, 50, 75, 100}% for `fusion` (80 m loop + CVs) and `v2x_only`, against the E2-250 m reference.
   - Step length dt ∈ {1.0, 0.5} s.
-- [ ] **(User, PowerShell)** Execute stage 1, which locks β\* (commit `locked_params.json` and `beta_selection.json`).
-- [ ] **(User, PowerShell)** Execute stage 2.
+- [x] **(User, PowerShell)** Executed stage 1 with `--relock` after the Pillar 3 fix: β\* = 2.0 reproduced (commit `e892ea1`).
+- [x] **(User, PowerShell)** Executed stage 2 (1,600 runs, 0 failed).
+
+### Pillar 3 Sensing Fix (found by the M4 pre-lock diagnostics)
+- [x] Root cause: the gate read raw E2 occupancy, which saturates at 0.667 (cars) / 0.722 (EVs), below θ_spill = 0.75, so `A2_NoSpillback` was identical to `GW_RTOS`.
+- [x] Fix: spatial jam ratio `jamLengthMeters / detector length` (lane fallback without E2), shared with the `B5_SDTLP` >70% pre-trigger; thresholds unchanged (`1d60ebe`).
+- [x] Superseded GW_RTOS / A1_NoDebt / B5_SDTLP outputs archived, then re-run.
+- [x] Post-fix activation audit: `m4_diagnostics.py` (Pillar 3 section) and `m4_b5_pretrigger_audit.py` (passive B5 replay).
+
+### Milestone 5 Readiness (not launched)
+- [x] `scripts/run_factorial.py`: execution-only M5 runner that reads N, seeds and β\* from the M4 lockfiles and reuses the pilot run keys.
+- [x] `--dry-run`: 8,640 jobs, 1,248 complete (1,152 pilot + 96 sensitivity runs with identical keys), 7,392 pending.
 
 ### Milestone 4 Verification & Gate Audit
 - [x] `--calibrate-timing`: measured sequential time per run is 77 s on Testbed A and 22 s on Testbed B (`results/m4/timing_calibration.json`).
@@ -57,4 +70,6 @@
   | Sensitivity stage 1 | 480 | ~1.2 h | ~1.2 GB |
   | Sensitivity stage 2 | 1,600 | ~4.9 h | ~4.1 GB |
   | Pilot | 1,152 | ~2.9 h | ~5.9 GB |
-- [ ] Run the `verify-milestone` M4 checklist, write `docs/walkthrough-m4.md`, and **pause for human approval**.
+- [x] Write `docs/walkthrough-m4.md`.
+- [x] Ran the `verify-milestone` M4 checklist: tests 85/85 passed. The N gate is met only as a recorded deviation (fixed N = 30); the sensitivity gate passed with β\* = 2.0.
+- [ ] **Paused for human approval** before M5.
