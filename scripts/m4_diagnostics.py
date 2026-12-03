@@ -35,8 +35,11 @@ from src.batch.runner import RunJob, read_record  # noqa: E402
 RUNS = Path("results") / "m4" / "runs"
 OUT = Path("results") / "m4" / "diagnostics"
 PILOT_CSV = Path("results") / "m4" / "pilot" / "pilot_runs.csv"
-BETA_STAR = 2.0
+LOCKED_PARAMS = Path("results") / "m4" / "locked_params.json"
+B5_AUDIT_CSV = OUT / "b5_pretrigger_audit.csv"  # written by scripts/m4_b5_pretrigger_audit.py
+BETA_STAR = float(json.loads(LOCKED_PARAMS.read_text(encoding="utf-8"))["beta"])
 M5_SEEDS_FIXED = 30
+GATE_CONTROLLERS = ("GW_RTOS", "A1_NoDebt", "A2_NoSpillback")
 WORKERS = 11
 CORE4 = ("ev_duration_s", "ev_waiting_s", "civ_wait_mean_s", "ped_wait_mean_s")
 
@@ -99,6 +102,87 @@ def audit(jobs_by_batch: dict[str, list[RunJob]]) -> tuple[pd.DataFrame, list[di
                 collisions.append({"batch": batch, "controller": job.controller, "config_tag": job.config_tag,
                                    "scenario": f"{job.testbed}/{job.scenario_tag}", "seed": job.seed, **ev})
     return pd.DataFrame(rows), collisions
+
+
+# ------------------------------------------------------------------------------------------
+# 1b. Pillar 3 activation (spatial jam ratio): kernel mode counts and GW_RTOS vs A2 divergence
+# ------------------------------------------------------------------------------------------
+
+def gate_activity(jobs_by_batch: dict[str, list[RunJob]]) -> pd.DataFrame:
+    """PRE_FLUSH_IRQ / EV_PREEMPT_ISR tick counts from each kernel-scheduled run's kernel_summary.json."""
+    rows: list[dict[str, Any]] = []
+    for batch, jobs in jobs_by_batch.items():
+        for job in jobs:
+            if job.controller not in GATE_CONTROLLERS:
+                continue
+            path = job.seed_dir(RUNS) / f"{job.run_key}.kernel_summary.json"
+            ks = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            modes = (ks or {}).get("mode_counts", {})
+            rows.append({"batch": batch, "controller": job.controller, "config_tag": job.config_tag,
+                         "testbed": job.testbed, "scenario": job.scenario_tag, "seed": job.seed,
+                         "summary_missing": ks is None,
+                         "gate_enabled": (ks or {}).get("enable_spillback_gate"),
+                         "pre_flush_ticks": int(modes.get("PRE_FLUSH_IRQ", 0)),
+                         "ev_isr_ticks": int(modes.get("EV_PREEMPT_ISR", 0))})
+    return pd.DataFrame(rows)
+
+
+def gw_vs_a2_pairs(pilot: pd.DataFrame, activity: pd.DataFrame) -> pd.DataFrame:
+    """One row per pilot (testbed, scenario, seed): does GW_RTOS diverge from A2_NoSpillback on CORE4?"""
+    df = pilot[pilot["kpi"].isin(CORE4) & pilot["controller"].isin(["GW_RTOS", "A2_NoSpillback"])]
+    wide = df.pivot_table(index=["testbed", "scenario", "seed", "kpi"], columns="controller", values="value")
+    wide = wide.dropna()
+    wide["diff_a2_minus_gw"] = wide["A2_NoSpillback"] - wide["GW_RTOS"]
+    per = wide["diff_a2_minus_gw"].unstack("kpi")
+    per.columns = [f"a2_minus_gw__{k}" for k in per.columns]
+    per["diverges"] = (per.abs() > 1e-9).any(axis=1)
+    act = activity[(activity["batch"] == "pilot") & (activity["controller"] == "GW_RTOS")]
+    act = act.set_index(["testbed", "scenario", "seed"])["pre_flush_ticks"].rename("gw_pre_flush_ticks")
+    return per.join(act).reset_index()
+
+
+def print_pillar3(activity: pd.DataFrame, pairs: pd.DataFrame, audit_runs: pd.DataFrame) -> None:
+    print("\n== 1b. PILLAR 3 ACTIVATION (spatial jam ratio) ==")
+    t = activity.groupby(["batch", "controller", "testbed"]).agg(
+        runs=("seed", "count"), runs_with_pre_flush=("pre_flush_ticks", lambda s: int((s > 0).sum())),
+        pre_flush_ticks=("pre_flush_ticks", "sum"), ev_isr_ticks=("ev_isr_ticks", "sum"),
+        summaries_missing=("summary_missing", "sum"))
+    t.to_csv(OUT / "pillar3_mode_counts.csv")
+    print(t.to_string())
+    sens = activity[activity["batch"] != "pilot"].drop_duplicates(["config_tag", "testbed", "scenario", "seed"])
+    tc = sens.assign(firing=sens["pre_flush_ticks"] > 0).pivot_table(
+        index="config_tag", columns="testbed", values=["firing", "pre_flush_ticks"], aggfunc="sum", fill_value=0)
+    tc.columns = [f"{'runs_firing' if v == 'firing' else 'ticks'}:{tb}" for v, tb in tc.columns]
+    tc.to_csv(OUT / "pillar3_pre_flush_by_sensitivity_config.csv")
+    print(f"\n-- GW_RTOS PRE_FLUSH_IRQ by sensitivity config (80 runs each: 40 per testbed) --\n{tc.to_string()}")
+    by_tb = pairs.groupby("testbed").agg(
+        pairs=("seed", "count"), diverging=("diverges", "sum"),
+        diverging_with_gw_pre_flush=("gw_pre_flush_ticks", lambda s: int((s > 0).sum())))
+    print(f"\n-- pilot GW_RTOS vs A2_NoSpillback (paired seeds, core-4 KPIs) --\n{by_tb.to_string()}")
+    dcols = [c for c in pairs.columns if c.startswith("a2_minus_gw__")]
+    div = pairs[pairs["diverges"]]
+    if not div.empty:
+        stats = div.groupby("testbed")[dcols].agg(["mean", "median", "min", "max"])
+        stats.columns = [f"{k.replace('a2_minus_gw__', '')}:{s}" for k, s in stats.columns]
+        stats.T.to_csv(OUT / "pillar3_gw_vs_a2_divergence_stats.csv")
+        print("A2 - GW_RTOS on diverging pairs (positive = GW_RTOS lower):")
+        print(stats.T.to_string(float_format=lambda v: f"{v:,.2f}"))
+    pairs.to_csv(OUT / "pillar3_gw_vs_a2_pairs.csv", index=False)
+    if B5_AUDIT_CSV.exists():
+        b5 = pd.read_csv(B5_AUDIT_CSV)
+        g = b5.groupby("testbed").agg(
+            runs=("seed", "count"), runs_firing=("fires", lambda s: int((s > 0).sum())),
+            fire_calls=("fires", "sum"), raw_occ_would_fire=("raw_occ_would_fire", "sum"),
+            max_jam_ratio=("max_jam_ratio", "max"), max_raw_occupancy=("max_raw_occupancy", "max"),
+            replays_not_identical=("fields_different", lambda s: int((s > 0).sum())))
+        print(f"\n-- B5_SDTLP >0.70 density pre-trigger (passive replay of pilot, {B5_AUDIT_CSV}) --\n{g.to_string()}")
+    else:
+        print(f"\n(B5 pre-trigger audit not found: run scripts/m4_b5_pretrigger_audit.py -> {B5_AUDIT_CSV})")
+    gw_a = audit_runs[(audit_runs["batch"] == "pilot") & (audit_runs["controller"] == "GW_RTOS")
+                      & (audit_runs["testbed"] == "testbed_a")]
+    print(f"\nCHECK GW_RTOS pilot Testbed A: {len(gw_a)} runs, collisions = {int(gw_a['collisions'].sum())}, "
+          f"safety violations = {int(gw_a['safety_violations'].sum())}, teleports = {int(gw_a['teleports'].sum())}, "
+          f"EV teleports = {int(gw_a['ev_teleports'].sum())}")
 
 
 # ------------------------------------------------------------------------------------------
@@ -270,8 +354,13 @@ def main() -> int:
     pv.to_csv(OUT / "pilot_teleports_scenario_by_controller.csv")
     print(f"\n-- pilot teleports: scenario x controller --\n{pv.to_string()}")
 
-    # ---- 2. FHWA
     pilot = pd.read_csv(PILOT_CSV)
+
+    # ---- 1b. Pillar 3 activation
+    activity = gate_activity(jobs_by_batch)
+    print_pillar3(activity, gw_vs_a2_pairs(pilot, activity), runs)
+
+    # ---- 2. FHWA
     cells = marginal_cells(pilot)
     cells.to_csv(OUT / "fhwa_marginal_cells.csv", index=False)
     print("\n== 2. FHWA N_mm per KPI (marginal, 288 cells each; ev_waiting floor 1/5/10 s) ==")
