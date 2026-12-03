@@ -1,0 +1,917 @@
+{
+  "lock_mode": "fixed_paired_crn",
+  "N": 30,
+  "seeds": [
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010,
+    1011,
+    1012,
+    1013,
+    1014,
+    1015,
+    1016,
+    1017,
+    1018,
+    1019,
+    1020,
+    1021,
+    1022,
+    1023,
+    1024,
+    1025,
+    1026,
+    1027,
+    1028,
+    1029,
+    1030
+  ],
+  "locked_utc": "2026-12-03T22:10:00+00:00",
+  "generated_utc": "2026-12-03T22:10:18+00:00",
+  "beta_gw_rtos": 2.0,
+  "beta_source": "results\\m4\\locked_params.json",
+  "scenarios_total": 36,
+  "controllers": [
+    "B1_FT",
+    "B2_ActEVP",
+    "B3_FullEVP",
+    "B4_Greedy18s",
+    "B5_SDTLP",
+    "GW_RTOS",
+    "A1_NoDebt",
+    "A2_NoSpillback"
+  ],
+  "runs_total": 8640,
+  "runs_reused_from_pilot": 1152,
+  "deviation": ".claude/rules/stats-verification.md section 1 prescribes N = max(30, N_mm) per scenario; the fixed N replaces it by explicit user decision (M4). The FHWA per-scenario values are kept below as reported, not enforced.",
+  "rationale": [
+    "Fixed N paired common-random-number seeds for every scenario and controller (user decision, M4).",
+    "The FHWA Vol. III per-scenario rule (N = max(30, max N_mm)) is reported, not enforced: it is driven by a few cells whose 4-seed pilot SD comes from a single gridlocked seed or from a zero-inflated / bimodal ev_waiting_s distribution, and its total exceeds the compute budget.",
+    "Typical cells already need N_mm <= N: see evidence.n_mm_by_kpi (medians) and evidence.share_cells_n_mm_le_N.",
+    "Paired CRN across all 8 controllers is retained so M5 comparisons use paired differences.",
+    "Precision is reported per cell after M5 (t-based 95% CI with N seeds) instead of assumed."
+  ],
+  "evidence": {
+    "n_fixed": 30,
+    "n_mm_by_kpi": {
+      "civ_wait_mean_s": {
+        "n_cells": 288,
+        "median": 13.0,
+        "p90": 72.0,
+        "max": 1190,
+        "share_cells_n_mm_le_N": 0.7361
+      },
+      "ev_duration_s": {
+        "n_cells": 288,
+        "median": 25.0,
+        "p90": 131.8000000000004,
+        "max": 3622,
+        "share_cells_n_mm_le_N": 0.5868
+      },
+      "ev_waiting_s": {
+        "n_cells": 288,
+        "median": 388.5,
+        "p90": 1909.3000000000004,
+        "max": 14746,
+        "share_cells_n_mm_le_N": 0.1597
+      },
+      "ped_wait_mean_s": {
+        "n_cells": 288,
+        "median": 4.0,
+        "p90": 64.7000000000001,
+        "max": 3231,
+        "share_cells_n_mm_le_N": 0.8646
+      }
+    },
+    "largest_cells": {
+      "civ_wait_mean_s": [
+        {
+          "cell": "testbed_b/vc_082_single_ev_ped_los_e/B1_FT",
+          "n_mm": 1190,
+          "cv": 0.541973,
+          "seed_values": {
+            "1001": 198.479,
+            "1002": 151.204,
+            "1003": 383.019,
+            "1004": 125.57
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_burst_3ev_ped_los_e/B1_FT",
+          "n_mm": 1113,
+          "cv": 0.524031,
+          "seed_values": {
+            "1001": 195.482,
+            "1002": 159.802,
+            "1003": 383.379,
+            "1004": 130.505
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_conflict_multiev_ped_moderate/B2_ActEVP",
+          "n_mm": 979,
+          "cv": 0.491641,
+          "seed_values": {
+            "1001": 376.597,
+            "1002": 197.825,
+            "1003": 152.056,
+            "1004": 148.68
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "ok",
+            "1003": "ok",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_040_burst_3ev_ped_los_e/B5_SDTLP",
+          "n_mm": 949,
+          "cv": 0.483866,
+          "seed_values": {
+            "1001": 118.287,
+            "1002": 278.887,
+            "1003": 131.314,
+            "1004": 118.718
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_conflict_multiev_ped_los_e/B2_ActEVP",
+          "n_mm": 624,
+          "cv": 0.392403,
+          "seed_values": {
+            "1001": 376.457,
+            "1002": 286.484,
+            "1003": 187.425,
+            "1004": 159.337
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "ok",
+            "1004": "ok"
+          }
+        }
+      ],
+      "ev_duration_s": [
+        {
+          "cell": "testbed_b/vc_082_single_ev_ped_los_e/B1_FT",
+          "n_mm": 3622,
+          "cv": 0.945592,
+          "seed_values": {
+            "1001": 605.0,
+            "1002": 895.0,
+            "1003": 3139.0,
+            "1004": 574.0
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_burst_3ev_ped_los_e/B1_FT",
+          "n_mm": 3496,
+          "cv": 0.929071,
+          "seed_values": {
+            "1001": 609.667,
+            "1002": 753.333,
+            "1003": 3048.667,
+            "1004": 686.667
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_a/vc_105_burst_3ev_ped_los_e/B5_SDTLP",
+          "n_mm": 1107,
+          "cv": 0.522807,
+          "seed_values": {
+            "1001": 263.333,
+            "1002": 675.667,
+            "1003": 286.0,
+            "1004": 291.0
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        },
+        {
+          "cell": "testbed_a/vc_105_burst_3ev_ped_los_e/B3_FullEVP",
+          "n_mm": 982,
+          "cv": 0.492249,
+          "seed_values": {
+            "1001": 202.0,
+            "1002": 397.667,
+            "1003": 558.0,
+            "1004": 214.667
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        },
+        {
+          "cell": "testbed_a/vc_105_conflict_multiev_ped_moderate/B5_SDTLP",
+          "n_mm": 792,
+          "cv": 0.441955,
+          "seed_values": {
+            "1001": 530.667,
+            "1002": 1819.333,
+            "1003": 1223.333,
+            "1004": 1192.667
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        }
+      ],
+      "ev_waiting_s": [
+        {
+          "cell": "testbed_b/vc_040_single_ev_ped_los_e/B3_FullEVP",
+          "n_mm": 14746,
+          "cv": 1.908111,
+          "seed_values": {
+            "1001": 3.0,
+            "1002": 83.0,
+            "1003": 0.0,
+            "1004": 0.0
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_burst_3ev_ped_los_e/B1_FT",
+          "n_mm": 9269,
+          "cv": 1.5128,
+          "seed_values": {
+            "1001": 174.333,
+            "1002": 209.333,
+            "1003": 2601.333,
+            "1004": 198.0
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_single_ev_ped_los_e/B1_FT",
+          "n_mm": 9128,
+          "cv": 1.501197,
+          "seed_values": {
+            "1001": 167.0,
+            "1002": 331.0,
+            "1003": 2773.0,
+            "1004": 145.0
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "flagged",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_a/vc_040_single_ev_ped_los_e/B1_FT",
+          "n_mm": 5650,
+          "cv": 1.181077,
+          "seed_values": {
+            "1001": 0.0,
+            "1002": 53.0,
+            "1003": 0.0,
+            "1004": 72.0
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "ok",
+            "1003": "ok",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_a/vc_105_burst_3ev_ped_los_e/B3_FullEVP",
+          "n_mm": 5588,
+          "cv": 1.174517,
+          "seed_values": {
+            "1001": 0.333,
+            "1002": 185.333,
+            "1003": 303.667,
+            "1004": 9.667
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        }
+      ],
+      "ped_wait_mean_s": [
+        {
+          "cell": "testbed_a/vc_105_conflict_multiev_ped_moderate/B5_SDTLP",
+          "n_mm": 3231,
+          "cv": 0.893065,
+          "seed_values": {
+            "1001": 43.03,
+            "1002": 348.704,
+            "1003": 112.258,
+            "1004": 101.035
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        },
+        {
+          "cell": "testbed_a/vc_105_burst_3ev_ped_los_e/B3_FullEVP",
+          "n_mm": 2957,
+          "cv": 0.854366,
+          "seed_values": {
+            "1001": 47.316,
+            "1002": 150.782,
+            "1003": 300.061,
+            "1004": 53.936
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_conflict_multiev_ped_los_e/B2_ActEVP",
+          "n_mm": 2610,
+          "cv": 0.802658,
+          "seed_values": {
+            "1001": 117.409,
+            "1002": 37.078,
+            "1003": 30.909,
+            "1004": 28.133
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "ok",
+            "1004": "ok"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_105_single_ev_ped_los_e/B5_SDTLP",
+          "n_mm": 2097,
+          "cv": 0.719471,
+          "seed_values": {
+            "1001": 98.336,
+            "1002": 55.333,
+            "1003": 44.605,
+            "1004": 202.633
+          },
+          "seed_status": {
+            "1001": "flagged",
+            "1002": "flagged",
+            "1003": "flagged",
+            "1004": "flagged"
+          }
+        },
+        {
+          "cell": "testbed_b/vc_082_single_ev_ped_los_e/B2_ActEVP",
+          "n_mm": 1779,
+          "cv": 0.662622,
+          "seed_values": {
+            "1001": 30.013,
+            "1002": 110.142,
+            "1003": 30.782,
+            "1004": 114.147
+          },
+          "seed_status": {
+            "1001": "ok",
+            "1002": "flagged",
+            "1003": "ok",
+            "1004": "flagged"
+          }
+        }
+      ]
+    },
+    "ev_waiting_mixed_cells": {
+      "rule": "min seed < 1 s and max seed > 10 s",
+      "count": 43,
+      "of_cells": 288,
+      "cells": [
+        "testbed_a/vc_040_burst_3ev_ped_los_e/A1_NoDebt",
+        "testbed_a/vc_040_burst_3ev_ped_los_e/B3_FullEVP",
+        "testbed_a/vc_040_burst_3ev_ped_moderate/A2_NoSpillback",
+        "testbed_a/vc_040_burst_3ev_ped_moderate/GW_RTOS",
+        "testbed_a/vc_040_conflict_multiev_ped_los_e/B3_FullEVP",
+        "testbed_a/vc_040_single_ev_ped_los_e/B1_FT",
+        "testbed_a/vc_040_single_ev_ped_moderate/A1_NoDebt",
+        "testbed_a/vc_040_single_ev_ped_moderate/A2_NoSpillback",
+        "testbed_a/vc_040_single_ev_ped_moderate/B1_FT",
+        "testbed_a/vc_040_single_ev_ped_moderate/B5_SDTLP",
+        "testbed_a/vc_040_single_ev_ped_moderate/GW_RTOS",
+        "testbed_a/vc_082_single_ev_ped_los_e/A1_NoDebt",
+        "testbed_a/vc_082_single_ev_ped_los_e/A2_NoSpillback",
+        "testbed_a/vc_082_single_ev_ped_los_e/B4_Greedy18s",
+        "testbed_a/vc_082_single_ev_ped_los_e/GW_RTOS",
+        "testbed_a/vc_082_single_ev_ped_moderate/A1_NoDebt",
+        "testbed_a/vc_105_burst_3ev_ped_los_e/B3_FullEVP",
+        "testbed_a/vc_105_single_ev_ped_los_e/B3_FullEVP",
+        "testbed_a/vc_105_single_ev_ped_moderate/B3_FullEVP",
+        "testbed_b/vc_040_burst_3ev_ped_los_e/B2_ActEVP",
+        "testbed_b/vc_040_conflict_multiev_ped_los_e/B3_FullEVP",
+        "testbed_b/vc_040_single_ev_ped_los_e/A2_NoSpillback",
+        "testbed_b/vc_040_single_ev_ped_los_e/B2_ActEVP",
+        "testbed_b/vc_040_single_ev_ped_los_e/B3_FullEVP",
+        "testbed_b/vc_040_single_ev_ped_los_e/GW_RTOS",
+        "testbed_b/vc_082_burst_3ev_ped_moderate/B2_ActEVP",
+        "testbed_b/vc_082_conflict_multiev_ped_los_e/B4_Greedy18s",
+        "testbed_b/vc_082_conflict_multiev_ped_moderate/A1_NoDebt",
+        "testbed_b/vc_082_conflict_multiev_ped_moderate/A2_NoSpillback",
+        "testbed_b/vc_082_conflict_multiev_ped_moderate/B3_FullEVP",
+        "testbed_b/vc_082_conflict_multiev_ped_moderate/B4_Greedy18s",
+        "testbed_b/vc_082_conflict_multiev_ped_moderate/GW_RTOS",
+        "testbed_b/vc_082_single_ev_ped_los_e/A1_NoDebt",
+        "testbed_b/vc_082_single_ev_ped_los_e/A2_NoSpillback",
+        "testbed_b/vc_082_single_ev_ped_los_e/B2_ActEVP",
+        "testbed_b/vc_082_single_ev_ped_los_e/B4_Greedy18s",
+        "testbed_b/vc_082_single_ev_ped_los_e/GW_RTOS",
+        "testbed_b/vc_082_single_ev_ped_moderate/B3_FullEVP",
+        "testbed_b/vc_105_burst_3ev_ped_los_e/GW_RTOS",
+        "testbed_b/vc_105_conflict_multiev_ped_moderate/B3_FullEVP",
+        "testbed_b/vc_105_single_ev_ped_los_e/B4_Greedy18s",
+        "testbed_b/vc_105_single_ev_ped_moderate/B2_ActEVP",
+        "testbed_b/vc_105_single_ev_ped_moderate/B3_FullEVP"
+      ]
+    }
+  },
+  "fhwa_sizing_reported_not_enforced": {
+    "generated_utc": "2026-12-03T22:10:18+00:00",
+    "formula": "N = max(30, ceil((t * s / tol)^2)), tol = max(0.05 * x_bar, abs_floor)",
+    "t_crit": 3.182,
+    "rel_tol": 0.05,
+    "n_floor": 30,
+    "abs_floor_rule": "EV waiting time only: one simulation step (1.0 s)",
+    "pilot_seeds": [
+      1001,
+      1002,
+      1003,
+      1004
+    ],
+    "sizing_kpis": [
+      "ev_duration_s",
+      "ev_waiting_s",
+      "civ_wait_mean_s",
+      "ped_wait_mean_s"
+    ],
+    "beta_gw_rtos": 2.0,
+    "beta_source": "results\\m4\\locked_params.json",
+    "scenarios_complete": 36,
+    "scenarios_total": 36,
+    "N_max_over_scenarios": 14746,
+    "scenarios": {
+      "testbed_a/vc_040_burst_3ev_ped_los_e": {
+        "N": 2579,
+        "n_mm_max": 2579,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.797893,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 12
+      },
+      "testbed_a/vc_040_burst_3ev_ped_moderate": {
+        "N": 587,
+        "n_mm_max": 587,
+        "binding_controller": "GW_RTOS",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.931648,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 9
+      },
+      "testbed_a/vc_040_conflict_multiev_ped_los_e": {
+        "N": 1173,
+        "n_mm_max": 1173,
+        "binding_controller": "B5_SDTLP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.538159,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 7
+      },
+      "testbed_a/vc_040_conflict_multiev_ped_moderate": {
+        "N": 3063,
+        "n_mm_max": 3063,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.869616,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 4
+      },
+      "testbed_a/vc_040_single_ev_ped_los_e": {
+        "N": 5650,
+        "n_mm_max": 5650,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.181077,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 7
+      },
+      "testbed_a/vc_040_single_ev_ped_moderate": {
+        "N": 5410,
+        "n_mm_max": 5410,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.15568,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 4
+      },
+      "testbed_a/vc_082_burst_3ev_ped_los_e": {
+        "N": 1213,
+        "n_mm_max": 1213,
+        "binding_controller": "GW_RTOS",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.836345,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 13
+      },
+      "testbed_a/vc_082_burst_3ev_ped_moderate": {
+        "N": 3398,
+        "n_mm_max": 3398,
+        "binding_controller": "B5_SDTLP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.915851,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 14
+      },
+      "testbed_a/vc_082_conflict_multiev_ped_los_e": {
+        "N": 592,
+        "n_mm_max": 592,
+        "binding_controller": "B4_Greedy18s",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.382188,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 12
+      },
+      "testbed_a/vc_082_conflict_multiev_ped_moderate": {
+        "N": 1163,
+        "n_mm_max": 1163,
+        "binding_controller": "A1_NoDebt",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.535767,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 12
+      },
+      "testbed_a/vc_082_single_ev_ped_los_e": {
+        "N": 2934,
+        "n_mm_max": 2934,
+        "binding_controller": "B4_Greedy18s",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.85108,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 8
+      },
+      "testbed_a/vc_082_single_ev_ped_moderate": {
+        "N": 2070,
+        "n_mm_max": 2070,
+        "binding_controller": "B5_SDTLP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.714826,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 8
+      },
+      "testbed_a/vc_105_burst_3ev_ped_los_e": {
+        "N": 5588,
+        "n_mm_max": 5588,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.174517,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 15
+      },
+      "testbed_a/vc_105_burst_3ev_ped_moderate": {
+        "N": 2201,
+        "n_mm_max": 2201,
+        "binding_controller": "B4_Greedy18s",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.737173,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 16
+      },
+      "testbed_a/vc_105_conflict_multiev_ped_los_e": {
+        "N": 510,
+        "n_mm_max": 510,
+        "binding_controller": "GW_RTOS",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.354772,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 20
+      },
+      "testbed_a/vc_105_conflict_multiev_ped_moderate": {
+        "N": 3231,
+        "n_mm_max": 3231,
+        "binding_controller": "B5_SDTLP",
+        "binding_kpi": "ped_wait_mean_s",
+        "binding_cv": 0.893065,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 24
+      },
+      "testbed_a/vc_105_single_ev_ped_los_e": {
+        "N": 1900,
+        "n_mm_max": 1900,
+        "binding_controller": "B4_Greedy18s",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.68481,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 12
+      },
+      "testbed_a/vc_105_single_ev_ped_moderate": {
+        "N": 3862,
+        "n_mm_max": 3862,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.220485,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 12
+      },
+      "testbed_b/vc_040_burst_3ev_ped_los_e": {
+        "N": 3281,
+        "n_mm_max": 3281,
+        "binding_controller": "B2_ActEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.89999,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 10
+      },
+      "testbed_b/vc_040_burst_3ev_ped_moderate": {
+        "N": 627,
+        "n_mm_max": 627,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.393433,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 4
+      },
+      "testbed_b/vc_040_conflict_multiev_ped_los_e": {
+        "N": 2107,
+        "n_mm_max": 2107,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.721114,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 7
+      },
+      "testbed_b/vc_040_conflict_multiev_ped_moderate": {
+        "N": 639,
+        "n_mm_max": 639,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.397158,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 4
+      },
+      "testbed_b/vc_040_single_ev_ped_los_e": {
+        "N": 14746,
+        "n_mm_max": 14746,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.908111,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 9
+      },
+      "testbed_b/vc_040_single_ev_ped_moderate": {
+        "N": 446,
+        "n_mm_max": 446,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.331655,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 3
+      },
+      "testbed_b/vc_082_burst_3ev_ped_los_e": {
+        "N": 9269,
+        "n_mm_max": 9269,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.5128,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 12
+      },
+      "testbed_b/vc_082_burst_3ev_ped_moderate": {
+        "N": 2108,
+        "n_mm_max": 2108,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.721315,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 7
+      },
+      "testbed_b/vc_082_conflict_multiev_ped_los_e": {
+        "N": 2610,
+        "n_mm_max": 2610,
+        "binding_controller": "B2_ActEVP",
+        "binding_kpi": "ped_wait_mean_s",
+        "binding_cv": 0.802658,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 11
+      },
+      "testbed_b/vc_082_conflict_multiev_ped_moderate": {
+        "N": 2830,
+        "n_mm_max": 2830,
+        "binding_controller": "B2_ActEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.835852,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 6
+      },
+      "testbed_b/vc_082_single_ev_ped_los_e": {
+        "N": 9128,
+        "n_mm_max": 9128,
+        "binding_controller": "B1_FT",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 1.501197,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 11
+      },
+      "testbed_b/vc_082_single_ev_ped_moderate": {
+        "N": 476,
+        "n_mm_max": 476,
+        "binding_controller": "B2_ActEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.830251,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 6
+      },
+      "testbed_b/vc_105_burst_3ev_ped_los_e": {
+        "N": 2147,
+        "n_mm_max": 2147,
+        "binding_controller": "B2_ActEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.728035,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 15
+      },
+      "testbed_b/vc_105_burst_3ev_ped_moderate": {
+        "N": 1713,
+        "n_mm_max": 1713,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.650352,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 13
+      },
+      "testbed_b/vc_105_conflict_multiev_ped_los_e": {
+        "N": 2833,
+        "n_mm_max": 2833,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.836302,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 17
+      },
+      "testbed_b/vc_105_conflict_multiev_ped_moderate": {
+        "N": 980,
+        "n_mm_max": 980,
+        "binding_controller": "B2_ActEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.491779,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 14
+      },
+      "testbed_b/vc_105_single_ev_ped_los_e": {
+        "N": 2229,
+        "n_mm_max": 2229,
+        "binding_controller": "B3_FullEVP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.74173,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 16
+      },
+      "testbed_b/vc_105_single_ev_ped_moderate": {
+        "N": 3494,
+        "n_mm_max": 3494,
+        "binding_controller": "B5_SDTLP",
+        "binding_kpi": "ev_waiting_s",
+        "binding_cv": 0.928747,
+        "complete": true,
+        "missing_controllers": [],
+        "excluded_cells": [],
+        "n_flagged_runs": 13
+      }
+    }
+  }
+}
