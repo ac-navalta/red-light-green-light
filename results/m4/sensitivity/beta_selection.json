@@ -1,0 +1,60 @@
+{
+  "beta": 2.0,
+  "rule": "argmin mean max_phase_starvation over beta in {0.5, 1, 2} subject to EV travel time <= 1.05 x best admissible EV time; tie-break: lower civilian mean wait, then lower beta. Means are equal-weighted over the 8 stress scenarios and paired seeds 1001-1010.",
+  "best_admissible_ev_duration_s": 345.98333124999994,
+  "feasible_betas": [
+    0.5,
+    1.0,
+    2.0
+  ],
+  "table": {
+    "0.25": {
+      "civ_wait_mean_s": 101.1802025,
+      "ev_duration_s": 345.2125,
+      "max_starvation_s": 214.6
+    },
+    "0.5": {
+      "civ_wait_mean_s": 102.62057750000001,
+      "ev_duration_s": 345.98333124999994,
+      "max_starvation_s": 183.075
+    },
+    "1.0": {
+      "civ_wait_mean_s": 106.95644124999998,
+      "ev_duration_s": 347.60416875,
+      "max_starvation_s": 166.1625
+    },
+    "2.0": {
+      "civ_wait_mean_s": 115.92523124999998,
+      "ev_duration_s": 354.25416375,
+      "max_starvation_s": 154.175
+    },
+    "4.0": {
+      "civ_wait_mean_s": 122.29066375,
+      "ev_duration_s": 357.645835,
+      "max_starvation_s": 151.55
+    }
+  },
+  "generated_utc": "2026-12-02T18:51:13+00:00",
+  "seeds": [
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010
+  ],
+  "scenarios": [
+    "testbed_a/vc_082_burst_3ev_ped_los_e",
+    "testbed_a/vc_082_conflict_multiev_ped_los_e",
+    "testbed_a/vc_105_burst_3ev_ped_los_e",
+    "testbed_a/vc_105_conflict_multiev_ped_los_e",
+    "testbed_b/vc_082_burst_3ev_ped_los_e",
+    "testbed_b/vc_082_conflict_multiev_ped_los_e",
+    "testbed_b/vc_105_burst_3ev_ped_los_e",
+    "testbed_b/vc_105_conflict_multiev_ped_los_e"
+  ]
+}
