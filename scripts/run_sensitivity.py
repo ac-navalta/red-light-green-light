@@ -61,6 +61,8 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--keep-raw-seed", type=int, default=1001)
     p.add_argument("--calibration-file", type=Path, default=DEFAULT_CALIBRATION)
     p.add_argument("--contention", type=float, default=1.5)
+    p.add_argument("--relock", action="store_true",
+                   help="Overwrite an existing beta lock (default: verify it and leave lockfiles untouched).")
     p.add_argument("--assume-beta", type=float, default=None,
                    help="Dry-run only: budget stage-2 factors before beta* is locked.")
     mode = p.add_mutually_exclusive_group()
@@ -100,6 +102,11 @@ def aggregate(jobs, tag_map, args: argparse.Namespace, beta_star: float | None) 
         ) and len(table) == 5
         if not complete:
             print("[sens] beta sweep incomplete (missing seeds/scenarios): beta NOT locked.")
+        elif beta_star is not None and not args.relock:
+            sel = select_beta(table)
+            verdict = "REPRODUCES" if float(sel["beta"]) == float(beta_star) else "DOES NOT REPRODUCE"
+            print(f"[sens] pre-registered rule on current runs selects beta = {sel['beta']:g}; "
+                  f"{verdict} locked beta* = {beta_star:g}. Lockfiles left untouched (use --relock to overwrite).")
         else:
             sel = select_beta(table)
             sel["generated_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
