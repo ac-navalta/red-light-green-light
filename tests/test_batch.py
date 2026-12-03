@@ -156,3 +156,38 @@ def test_run_batch_spawn_pool_end_to_end_with_pruning(tmp_path: Path) -> None:
 
     # Resume: a second invocation finds nothing to do
     assert run_batch([job], root, workers=1, log=lambda _m: None) == []
+
+
+def test_m5_factorial_runner_reads_fixed_lock_and_reuses_pilot_keys(tmp_path: Path) -> None:
+    """M5 jobs come from the M4 lockfiles; the 4 pilot seeds keep the pilot's exact run keys."""
+    import sys
+
+    scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from run_factorial import DesignLockError, factorial_jobs, load_design
+    from run_pilot import build_jobs as pilot_jobs
+
+    params = tmp_path / "locked_params.json"
+    params.write_text(json.dumps({"beta": 2.0}), encoding="utf-8")
+    lock = tmp_path / "locked_N.json"
+    seeds = list(range(1001, 1031))
+    lock.write_text(json.dumps({"lock_mode": "fixed_paired_crn", "N": 30, "seeds": seeds,
+                                "beta_gw_rtos": 2.0}), encoding="utf-8")
+    got_seeds, beta = load_design(lock, params)
+    assert (got_seeds, beta) == (seeds, 2.0)
+    jobs = factorial_jobs(got_seeds, beta)
+    assert len(jobs) == len(set(jobs)) == 36 * 8 * 30
+    pilot = set(pilot_jobs(["testbed_a", "testbed_b"], [1001, 1002, 1003, 1004], 2.0))
+    assert len(pilot) == 1152 and pilot <= set(jobs)
+    assert {j.config_tag for j in jobs if j.controller in ("GW_RTOS", "A2_NoSpillback")} == {"b2"}
+
+    # Refuses an FHWA-mode lock and a beta that disagrees with locked_params.json
+    lock.write_text(json.dumps({"lock_mode": "fhwa_per_scenario", "N": 30, "seeds": seeds,
+                                "beta_gw_rtos": 2.0}), encoding="utf-8")
+    with pytest.raises(DesignLockError):
+        load_design(lock, params)
+    lock.write_text(json.dumps({"lock_mode": "fixed_paired_crn", "N": 30, "seeds": seeds,
+                                "beta_gw_rtos": 1.0}), encoding="utf-8")
+    with pytest.raises(DesignLockError):
+        load_design(lock, params)
