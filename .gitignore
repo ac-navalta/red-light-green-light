@@ -45,3 +45,6 @@ networks/**/e2_output.xml
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Archived (superseded) M4 outputs: raw dumps, never committed
+results/m4/archive/
