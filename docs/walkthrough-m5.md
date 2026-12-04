@@ -17,6 +17,11 @@
 - **Latency**: [scripts/m5_latency_spotcheck.py](../scripts/m5_latency_spotcheck.py) re-runs jobs one at a time to measure single-worker step CPU.
 - **Preview utility**: [scripts/preview_gui.py](../scripts/preview_gui.py) opens a throwaway `sumo-gui` preview. It is not part of the experiment.
 - **Bug fix**: the Tier-1/Tier-2 EV KPIs no longer count the XML parser's 0.0 placeholder (Section 8).
+- **RQ1/RQ3 additions** (no new simulations; all read from the existing `metrics.json`):
+  - EV time loss and stops;
+  - EV SLA compliance: an operationalised route-normalised deadline plus NFPA 1710 references, tested with paired McNemar;
+  - the within-controller Tier-1 vs Tier-2 contrast;
+  - downstream max jam length and spillback rate (§4.4, §4.5).
 
 ### 2. Commands Executed
 
@@ -26,7 +31,7 @@ $env:USE_LIBSUMO = "1"
 .\.venv\Scripts\python.exe scripts\m5_audit.py                    # results/m5/audit/
 .\.venv\Scripts\python.exe scripts\run_m5_analysis.py --refresh   # results/m5/stats/, results/m5/figures/
 .\.venv\Scripts\python.exe scripts\m5_latency_spotcheck.py        # results/m5_latency/ (runs in OS temp, deleted)
-.\.venv\Scripts\pytest.exe                                        # 94 passed, 0 failed, 0 skipped (676 s)
+.\.venv\Scripts\pytest.exe                                        # 97 passed, 0 failed, 0 skipped (681 s)
 ```
 
 All commands exited with code 0. The batch manifest (`results/m5/manifest.csv`) holds 8,640 runs: 5,734 ok, 2,906 flagged, 0 failed.
@@ -191,6 +196,136 @@ B4 (Sun et al. 18 s greedy) and A1 (GW_RTOS without debt) match GW_RTOS on EV se
 
 On average-delay fronts, A1_NoDebt and B4_Greedy18s form the front. GW_RTOS is the non-dominated choice once worst-case phase starvation is an objective.
 
+#### 4.4 RQ1: EV time loss, stops, and SLA compliance
+
+**EV time loss and stops.** Both are in the full pipeline (descriptives, Friedman, Kruskal–Wallis, Holm–Wilcoxon, Cliff's δ). They are read from `tripinfo` `timeLoss` and `waitingCount` and averaged over the EVs in each run.
+
+| Controller | EV time loss, median [IQR] (s) | EV stops, median [IQR] |
+|---|---|---|
+| B1_FT | 289 [168–439] | 5.33 [2.33–8.00] |
+| B2_ActEVP | 175 [111–278] | 3.00 [1.67–4.67] |
+| B3_FullEVP | 123 [66–193] | 1.00 [0.00–2.33] |
+| B4_Greedy18s | 131 [89–180] | 1.00 [0.33–2.00] |
+| B5_SDTLP | 152 [94–236] | 6.00 [3.67–10.00] |
+| **GW_RTOS** | **132 [94–172]** | **1.00 [0.67–2.00]** |
+| A1_NoDebt | 127 [91–162] | 1.00 [0.67–2.00] |
+
+- **Friedman:** time loss χ² = 3,182 (W = 0.42); stops χ² = 4,332 (W = 0.57); both p ≈ 0.
+- **Time loss, GW_RTOS vs each comparator** (change of mean, Cliff's δ):
+  - lower than B1 (−58%, δ +0.62), B2 (−33%, δ +0.33) and B5 (−35%, δ +0.18);
+  - vs B3: the mean is 25% lower, but the distribution is slightly worse (δ −0.05, Holm p = 0.03), the same tail pattern as for EV travel time;
+  - not significantly different from B4 (GW_RTOS 1.1% lower, p = 0.54);
+  - negligibly worse than A1 (+2.9%, δ −0.06).
+- **Stops (waitingCount), GW_RTOS vs each comparator:**
+  - 75% fewer than B1 (δ +0.75), 58% fewer than B2 (δ +0.52), 83% fewer than B5 (δ +0.88);
+  - not significantly different from B3, B4 or A1 (all about one stop per EV);
+  - identical to A2.
+
+**EV SLA compliance: operationalised M5 definition.** The blueprint lists SLA compliance under RQ1 but gives no cutoff, so M5 defines it as below (user decision). `metrics.json` stores per-run EV means plus the per-run maximum and unfinished count, not per-EV records, so every criterion is evaluated **per run**.
+
+- **Primary: route-normalised green-wave deadline.** A run passes if mean EV travel ≤ κ × T_ff, where T_ff = mean EV duration − mean EV `timeLoss` (the run's free-flow EV time).
+  - **κ = 1.25** is primary; **κ = 1.15 and κ = 1.50** form the sensitivity band.
+- **Secondary: NFPA 1710 urban EMS reference.** These are absolute travel-time thresholds of **240 s (4 min)** and **480 s (8 min)**, each applied two ways:
+  - to the run's mean EV travel time (`_mean`);
+  - to every EV in the run, using the maximum (`_all`).
+- **Unfinished EVs:** a run with any EV unfinished at the horizon **fails every criterion**, because its duration is censored. There are 35 such runs: B3 21, B1 8, B5 4, GW_RTOS 1 (seed 1023 above), A1 1.
+- **Test:** paired GW_RTOS vs each comparator on the CRN blocks, using the exact McNemar test (binomial on discordant pairs) and the paired difference in pass rate with a Wald 95% CI. Holm is applied over the 7 comparisons per (criterion, stratum).
+
+**Pass rates, overall (1,080 runs per controller)** (`sla_rates.csv`):
+
+| Controller | κ = 1.15 | **κ = 1.25** | κ = 1.50 | NFPA 240 s, mean | NFPA 480 s, mean | NFPA 240 s, all EVs | NFPA 480 s, all EVs |
+|---|---|---|---|---|---|---|---|
+| B1_FT | 0.0% | 0.0% | 2.2% | 17.7% | 38.6% | 13.1% | 35.0% |
+| B2_ActEVP | 0.0% | 0.6% | 16.9% | 22.9% | 60.8% | 16.9% | 49.4% |
+| B3_FullEVP | 0.7% | 5.0% | 35.8% | 38.0% | 75.1% | 33.9% | 60.6% |
+| B4_Greedy18s | 0.3% | 2.4% | 30.6% | 29.2% | 83.4% | 22.4% | 69.2% |
+| B5_SDTLP | 0.2% | 1.8% | 26.9% | 26.6% | 67.2% | 22.1% | 56.7% |
+| **GW_RTOS** | 0.3% | 1.2% | 28.5% | 31.1% | **83.5%** | 27.6% | **69.7%** |
+| A1_NoDebt | 0.1% | 1.2% | 28.8% | 35.2% | 83.2% | 28.7% | 68.6% |
+| A2_NoSpillback | identical to GW_RTOS | | | | | | |
+
+**GW_RTOS minus comparator, overall, in percentage points** (McNemar–Holm; *n.s.* = not significant) (`sla_mcnemar.csv`):
+
+| vs | κ = 1.25 | κ = 1.50 | NFPA 480 s, mean | NFPA 480 s, all EVs | NFPA 240 s, mean |
+|---|---|---|---|---|---|
+| B1_FT | +1.2 | +26.3 | +44.9 | +34.7 | +13.4 |
+| B2_ActEVP | +0.6 *n.s.* | +11.6 | +22.7 | +20.3 | +8.2 |
+| B3_FullEVP | **−3.8** | **−7.3** | +8.4 | +9.2 | **−6.9** |
+| B4_Greedy18s | −1.2 *n.s.* | −2.1 *n.s.* | +0.1 *n.s.* | +0.6 *n.s.* | +1.9 |
+| B5_SDTLP | −0.6 *n.s.* | +1.6 *n.s.* | +16.3 | +13.1 | +4.5 |
+| A1_NoDebt | 0.0 *n.s.* | −0.3 *n.s.* | +0.3 *n.s.* | +1.1 *n.s.* | **−4.1** |
+| A2_NoSpillback | 0.0 *n.s.* | 0.0 *n.s.* | 0.0 *n.s.* | 0.0 *n.s.* | 0.0 *n.s.* |
+
+**Reading the SLA results:**
+
+1. **The κ-deadline is almost never met by any controller, so κ = 1.25 barely discriminates.** Only 1.7% of all finished runs reach mean EV travel ≤ 1.25 T_ff. The median ratio of EV travel to T_ff is 1.50–2.57 depending on controller and testbed; GW_RTOS is at 1.93 on Testbed A and 1.52 on Testbed B.
+   - **Why:** SUMO's `timeLoss` is measured against the vehicle's *ideal* speed. Both EV types use `speedFactor="1.5"` (`.claude/rules/sumo-simulation.md`), so T_ff assumes the EV travels the whole route at 150% of the speed limit.
+   - **Consequence:** κ = 1.25 then requires an average speed of 1.2× the limit. Without bluelight overtaking, a red-light-obedient EV in mixed traffic cannot reach that.
+   - The definition is kept as pre-specified. **κ = 1.50 is the informative level**: GW_RTOS passes 28.5%, B3 35.8%, B4 30.6%, B1 2.2%.
+   - A route-normalised deadline at the *posted* limit (T_ff × 1.5) would be the natural refinement if a discriminating primary SLA is needed.
+2. **NFPA 1710:**
+   - **240 s is structurally unreachable on Testbed B.** Its median free-flow EV time is 315 s, so every controller scores 0.0% there.
+   - **On Testbed A at 480 s, GW_RTOS meets the reference in 99.8% of runs** (mean EV) and **99.8%** (every EV). Comparators: A1 99.3% / 98.7%, B4 99.1% / 97.4%, B3 95.6% / 92.2%, B1 71.9% / 69.6%.
+   - **On Testbed B at 480 s:** GW_RTOS 67.2% / 39.6%, tied with B4 (67.8% / 40.9%) and A1 (67.2% / 38.5%), and above B1, B2, B3 and B5.
+3. **Overall, GW_RTOS has the highest NFPA-480 compliance of all 8 controllers** (83.5% mean, 69.7% all EVs).
+   - It is statistically tied with B4 and A1, and significantly above B1, B2, B3 and B5 (+8 to +45 pp).
+   - B3's corridor-wide hold makes it significantly better on the tight criteria. On those criteria its fast-EV distribution counts and its gridlock tails do not.
+     - κ = 1.25 (−3.8 pp) and κ = 1.50 (−7.3 pp), overall.
+     - NFPA 240 s on Testbed A, the only testbed where 240 s is reachable: −13.7 pp.
+   - A1_NoDebt is also better on NFPA 240 s on Testbed A (−8.1 pp, Holm p < 10⁻⁷): without debt, a few more EV runs clear the corridor quickly.
+   - On Testbed A at 240 s, GW_RTOS beats B1, B2, B4 and B5 (+3.9 to +26.9 pp).
+
+#### 4.5 RQ3: Tier-1 vs Tier-2 priority, downstream jam length, and spillback rate
+
+**Within-controller Tier-1 vs Tier-2 contrast** (`tier_contrast.csv`).
+- **Sample:** the 360 `conflict_multiev` runs per controller (2 testbeds × 3 V/C × 2 pedestrian regimes × 30 seeds). Each run has 1 Tier-1 arterial EV and 2 Tier-2 cross-street EVs.
+- **Test:** paired Tier-2 minus Tier-1 per run, with Wilcoxon, Cliff's δ (Tier-2 vs Tier-1), and Holm over the 8 controllers.
+- **Primary contrast: EV *waiting* time.** The Tier-1 and Tier-2 EVs drive different routes (arterial vs cross street), so the travel-time gap mostly measures route length. Tier-2 cross-street routes are shorter, so every controller's travel-time gap is negative (median −72 to −133 s). The route term cancels when one controller's gap is compared with another's under paired CRN.
+
+| Controller | Tier-1 wait, mean (s) | Tier-2 wait, mean (s) | Tier-2 − Tier-1 gap, median (s) | Tier-2 slower in | δ (Tier-2 vs Tier-1) | Holm p | Tier-1 prioritised? |
+|---|---|---|---|---|---|---|---|
+| **GW_RTOS** | **11.0** | 31.8 | **+11.25** | **63%** | **+0.22** | < 10⁻⁶ | **Yes** |
+| A1_NoDebt | 9.4 | 27.2 | +6.50 | 59% | +0.20 | < 10⁻⁶ | Yes |
+| A2_NoSpillback | 11.0 | 31.8 | +11.25 | 63% | +0.22 | < 10⁻⁶ | Yes |
+| B1_FT | 189.2 | 210.7 | −3.25 | 49% | +0.04 | 0.052 | No |
+| B2_ActEVP | 64.5 | 62.9 | −4.25 | 39% | −0.08 | 0.052 | No |
+| B3_FullEVP | 66.7 | 10.6 | −18.50 | 19% | −0.54 | < 10⁻⁶ | No (Tier-2 favoured) |
+| B4_Greedy18s | 39.1 | 22.3 | −4.25 | 28% | −0.12 | < 10⁻⁶ | No (Tier-2 favoured) |
+| B5_SDTLP | 247.4 | 138.5 | −16.00 | 26% | −0.20 | < 10⁻⁶ | No (Tier-2 favoured) |
+
+- **Only the tier-aware kernel controllers (GW_RTOS, A1, A2) significantly prioritise the Tier-1 life-safety EV.**
+- The tier-blind baselines show no Tier-1 advantage (B1, B2), or significantly *favour* Tier-2 (B3, B4, B5). In those, the cross-street Tier-2 EVs reach shorter queues while the arterial Tier-1 EV waits.
+- **Between controllers** (paired CRN, route term cancels; `ev_tier_gap_wait_s` in `gw_vs_comparators.csv`): GW_RTOS's waiting gap is 22–130 s larger than B2, B3, B4 and B5 (all Holm p < 10⁻⁶, δ −0.33 to −0.67). It does not differ from B1 (p = 0.64), and is 3.0 s larger than A1 (p = 0.02, negligible).
+- **Testbed dependence:** the GW_RTOS Tier-1 priority is strong on **Testbed A** (median gap +30.5 s, δ +0.59) but **not present on Testbed B** (median −0.5 s, δ −0.10, n.s.). A1 and A2 show the same pattern. On Testbed B's irregular network the Tier-2 cross-street approaches rarely conflict with the Tier-1 arterial EV at the same junction and time. That is an interpretation, not separately verified.
+- **Tier-1 EV waiting, GW_RTOS vs each comparator, all 8,640 runs:** mean 12.1 s, against B1 191.5 s, B2 54.3 s, B3 89.7 s, B4 26.8 s and B5 127.3 s. All are Holm-significant, with δ +0.12 (B4) to +0.93 (B1). It is tied with A1 and A2.
+
+**Downstream jam length and spillback rate** (from `queue-output`, warm-up excluded).
+- **`max_jam_m`:** the network-wide maximum lane queue length (m).
+- **`arterial_max_jam_m`:** the same, restricted to arterial lanes.
+- **`spillback_rate`:** the share of lane-queue samples whose queue is ≥ 85% of the lane length. SUMO writes a lane sample only when that lane has a queue, so this is the share of queued-lane samples that are near storage capacity.
+- **Ceiling effect:** both jam metrics saturate at 535.3 m, the longest lane. The upper quartile reaches that ceiling for most controllers, so `spillback_rate` is the more discriminating RQ3 measure.
+
+| Controller | Spillback rate, median [IQR] | Spillback rate, mean | Max jam, median (m) |
+|---|---|---|---|
+| B1_FT | 0.124 [0.023–0.297] | 0.165 | 196 |
+| B2_ActEVP | 0.115 [0.010–0.316] | 0.168 | 254 |
+| B3_FullEVP | 0.230 [0.025–0.362] | 0.219 | 298 |
+| B4_Greedy18s | 0.072 [0.001–0.083] | 0.056 | 176 |
+| B5_SDTLP | 0.227 [0.022–0.343] | 0.199 | 255 |
+| **GW_RTOS** | 0.077 [0.030–0.091] | **0.083** | **169** |
+| A1_NoDebt | 0.072 [0.002–0.083] | 0.058 | 173 |
+
+- **Friedman:** spillback χ² = 4,355 (W = 0.58); network max jam χ² = 1,680 (W = 0.22); arterial max jam χ² = 669 (W = 0.09).
+- **Spillback rate, GW_RTOS vs literature baselines:** 50–62% lower than B1, B2, B3 and B5 overall (δ +0.28 to +0.40). On **Testbed B** this is a near-complete separation: GW_RTOS is 57–70% lower, δ +0.84 to +0.99.
+- **Spillback rate, GW_RTOS vs B4 and A1:** GW_RTOS's spillback rate is **higher**: overall 48% above B4 and 43% above A1 (δ −0.16, small).
+  - This holds on **Testbed B** too, where B4 and A1 have no teleports (3.6% and 4.9% higher, δ −0.16 and −0.20). So it is not purely an artefact of teleport removal.
+  - It is much larger on Testbed A (+154% and +121%). There, B4's 3,632 and A1's 4,220 jam/yield teleports delete stuck vehicles from the queues, which plausibly contributes; this is not separately verified.
+  - It is the same fairness trade-off as civilian wait: serving starved phases holds queues on the major approaches longer.
+- **Max jam length:**
+  - **Network-wide:** GW_RTOS is 4–15% lower than B1, B2, B3 and B5 (δ ≤ 0.16) and about 5% higher than B4 and A1 (δ −0.06 to −0.08).
+  - **Arterial:** GW_RTOS is not significantly different from B1 and B2, 3–6% lower than B3 and B5, and about 5% higher than B4 and A1.
+  - All of these effects are negligible to small.
+
 ---
 
 ### 5. Pillar 3 Ablation: GW_RTOS vs A2_NoSpillback (`m5_pillar3_*.csv`)
@@ -199,7 +334,10 @@ On average-delay fronts, A1_NoDebt and B4_Greedy18s form the front. GW_RTOS is t
 
 **Causal divergence is verified:** GW_RTOS and A2 differ on the core-4 KPIs in **exactly those 12 pairs** and in no pair where the gate did not fire.
 
-**Overall effect:** none significant. All 36 scenarios show 0 Holm-significant wins or losses on every main KPI, and the overall δ is 0.00. The only exception is a secondary KPI: Tier-1 EV travel has Holm p = 0.035 with δ ≈ 0 and a −0.09% change of mean.
+**Overall effect:** none significant. All 36 scenarios show 0 Holm-significant wins or losses on every main KPI, and the overall δ is 0.00.
+- The RQ1/RQ3 additions are also not significant against A2 overall: spillback rate (−0.1%, p = 0.25), network and arterial max jam (p ≥ 0.41), EV time loss, EV stops, the Tier-1/Tier-2 waiting gap, and every SLA criterion (identical pass rates).
+- The only exception is a secondary KPI: Tier-1 EV travel has Holm p = 0.035 with δ ≈ 0 and a −0.09% change of mean.
+- **RQ3 conclusion for Pillar 3:** at the locked thresholds the downstream spillback gate does not measurably reduce spillback or jam length at the network level.
 
 **Testbed B (10 pairs): mixed, leaning slightly negative.**
 - EV travel ranges from GW_RTOS 8.7 s faster to 27.7 s slower. GW_RTOS is faster in 3 pairs and slower in 7.
@@ -248,26 +386,24 @@ Single-threaded, GW_RTOS runs at about 1.4 ms mean, p99 ≤ 2.6 ms and a worst s
 
 | Gate | Status |
 |---|---|
-| Full test suite | **94 passed, 0 failed, 0 skipped** (after the final code change) |
+| Full test suite | **97 passed, 0 failed, 0 skipped** (681 s; the only later change is the SVG writer, verified by byte-identical figure regeneration and 22 analysis tests) |
 | All paired seeds completed, both testbeds, zero missing runs | **Met**: 8,640 / 8,640, 0 failed, 0 missing metrics |
 | Shapiro–Wilk diagnostics | **Met** (`shapiro_p`, `normal_diffs` in `gw_vs_comparators.csv`) |
 | Friedman / Kruskal–Wallis + Holm-adjusted Wilcoxon | **Met** (`friedman.csv`, `kruskal_saturation.csv`, `gw_vs_comparators.csv`) |
 | Cliff's δ effect sizes; ablation deltas | **Met** (A1_NoDebt / A2_NoSpillback rows; Section 5) |
 | Pareto frontier PNG/SVG | **Met** (`results/m5/figures/`) |
-| Answers RQ1–RQ5 | **Partly met** (see below) |
+| Answers RQ1–RQ5 | **Met** (see below) |
 
-**What the analysis answers so far:**
-- RQ1: EV travel and waiting time.
-- RQ2: civilian mean and p95 wait, pedestrian wait, max starvation, T_settle, throughput and CO₂.
-- RQ3: Tier-1/Tier-2 travel against the baselines, and teleports.
-- RQ4: done in M4.
-- RQ5: ablations, 0 safety violations, CPU.
+**Where each research question is answered:**
+- **RQ1**: EV travel and waiting time (§4.1); EV `timeLoss` and `waitingCount`, and SLA compliance under the operationalised M5 definition (§4.4).
+- **RQ2**: civilian mean and p95 wait, pedestrian wait, max starvation, T_settle, throughput and CO₂ (§4.1–4.3).
+- **RQ3**: the Tier-1 vs Tier-2 contrast within and between controllers, downstream max jam length, spillback rate (§4.5), and teleports under multi-EV bursts at V/C ≥ 1.0 (§3).
+- **RQ4**: the M4 sensitivity sweeps (`docs/walkthrough-m4.md`).
+- **RQ5**: ablation deltas for A1_NoDebt and A2_NoSpillback (§4.3, §5), 0 safety violations (§3), and CPU per step (§6).
 
-**Not yet analysed:**
-- **RQ1**: EV `timeLoss`, `waitingCount`, and SLA compliance. The first two are already in `metrics.json`. SLA compliance needs an SLA target, which the blueprint does not define.
-- **RQ3**: the within-controller Tier-1 vs Tier-2 contrast, downstream `maxJamLength`, and spillback rate. `queue.max_jam_length_m` and `queue.spillback_rate` are already in `metrics.json`.
-
-These need only KPI definitions and a re-run of `run_m5_analysis.py`; no new simulations. **M5 is therefore not yet marked complete.**
+**M5 gate: complete.** Two definitions are recorded as M5 operationalisations rather than blueprint constants:
+- the SLA cutoffs (§4.4);
+- the per-run granularity of the SLA, since `metrics.json` stores EV means and maxima per run.
 
 ---
 
@@ -298,8 +434,11 @@ These need only KPI definitions and a re-run of `run_m5_analysis.py`; no new sim
   - `tests/test_stats_pipeline.py`, `tests/test_preview_gui.py`
   - `docs/walkthrough-m5.md`
 - **Modified**:
-  - `src/analysis/kpis.py` (Tier placeholder fix)
-  - `tests/test_analysis.py` (new test)
-  - `.gitignore` (track the M5 figures)
+  - `src/analysis/kpis.py`: Tier placeholder fix, and the RQ1/RQ3 KPIs (`ev_time_loss_s`, `ev_waiting_count`, `ev_duration_max_s`, `ev_unfinished`, `ev_tier{1,2}_waiting_s`, `max_jam_m`, `arterial_max_jam_m`, `spillback_rate`)
+  - `src/analysis/stats_pipeline.py`: tier-gap KPIs, `tier_contrast`, `sla_flags` / `sla_rates` / `sla_mcnemar`
+  - `src/analysis/m5_figures.py`: deterministic SVG output
+  - `scripts/run_m5_analysis.py`: writes `sla_runs.csv`, `sla_rates.csv`, `sla_mcnemar.csv` and `tier_contrast.csv`
+  - `tests/test_analysis.py`, `tests/test_stats_pipeline.py`: new tests
+  - `.gitignore`: tracks the M5 figures
 - **Generated, not committed**: the `results/m5/{audit,stats}` CSVs and `results/m5_latency/`. Project rule: derived `results/**/*.csv` are regenerated, not committed.
 - **Committed**: the publication figures in `results/m5/figures/` (PNG and SVG).
