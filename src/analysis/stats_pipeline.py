@@ -47,7 +47,29 @@ ANALYSIS_KPIS: dict[str, tuple[str, str, str]] = {
     "civ_throughput_vph": ("Civilian throughput", "veh/h", "higher"),
     "teleports": ("SUMO teleports", "count", "lower"),
     "co2_kg": ("CO2", "kg", "lower"),
+    # RQ1 additions
+    "ev_time_loss_s": ("EV time loss", "s", "lower"),
+    "ev_waiting_count": ("EV stops (waitingCount)", "count", "lower"),
+    # RQ3 additions
+    "ev_tier1_waiting_s": ("Tier-1 EV waiting time", "s", "lower"),
+    "ev_tier2_waiting_s": ("Tier-2 EV waiting time", "s", "lower"),
+    "max_jam_m": ("Max jam length (network)", "m", "lower"),
+    "arterial_max_jam_m": ("Max jam length (arterial)", "m", "lower"),
+    "spillback_rate": ("Spillback rate (queue >= 85% of lane)", "fraction", "lower"),
+    # Derived per run (conflict_multiev only): Tier-2 minus Tier-1. "higher" = more Tier-1 priority,
+    # which is the life-safety design intent, not a general "better".
+    "ev_tier_gap_wait_s": ("Tier-2 minus Tier-1 EV waiting", "s", "higher"),
+    "ev_tier_gap_duration_s": ("Tier-2 minus Tier-1 EV travel", "s", "higher"),
 }
+
+RUN_COLS: tuple[str, ...] = ("testbed", "scenario", "saturation", "ev_profile", "ped_regime", "controller", "seed")
+TIER_METRICS: dict[str, tuple[str, str]] = {
+    "waiting": ("ev_tier1_waiting_s", "ev_tier2_waiting_s"),
+    "duration": ("ev_tier1_duration_s", "ev_tier2_duration_s"),
+}
+SLA_KAPPAS: tuple[float, ...] = (1.15, 1.25, 1.50)
+SLA_PRIMARY_KAPPA = 1.25
+NFPA_LIMITS_S: tuple[float, ...] = (240.0, 480.0)
 
 
 # Controllers for which a KPI is undefined by construction. T_settle is measured against the paired
@@ -304,3 +326,148 @@ def pareto_table(df: pd.DataFrame, x_kpi: str, y_kpi: str, strata_list: Iterable
             row[f"x__{c}"], row[f"y__{c}"] = x, y
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------------------------------
+# RQ3: Tier-1 vs Tier-2 EV priority (conflict_multiev runs carry both tiers)
+# ------------------------------------------------------------------------------------------
+
+def _run_wide(df: pd.DataFrame, kpis: Sequence[str]) -> pd.DataFrame:
+    sub = df[df["kpi"].isin(list(kpis))]
+    wide = sub.pivot_table(index=list(RUN_COLS), columns="kpi", values="value", aggfunc="first")
+    status = sub.groupby(list(RUN_COLS))["status"].first()
+    return wide.join(status).reset_index()
+
+
+def add_tier_gap_kpis(df: pd.DataFrame) -> pd.DataFrame:
+    """Per-run Tier-2 minus Tier-1 rows (`ev_tier_gap_wait_s`, `ev_tier_gap_duration_s`), both tiers present only.
+
+    Tier-1 and Tier-2 EVs drive different routes (arterial vs cross street), so the travel-time gap
+    includes a route-length term; it cancels when the gap is compared between controllers (paired CRN).
+    """
+    w = _run_wide(df, [k for pair in TIER_METRICS.values() for k in pair])
+    rows = []
+    for metric, (t1, t2) in TIER_METRICS.items():
+        if t1 not in w or t2 not in w:
+            continue
+        ok = w.dropna(subset=[t1, t2])
+        gap = pd.DataFrame({c: ok[c] for c in RUN_COLS})
+        gap["kpi"] = f"ev_tier_gap_{'wait' if metric == 'waiting' else 'duration'}_s"
+        gap["value"] = ok[t2] - ok[t1]
+        gap["status"] = ok["status"]
+        rows.append(gap)
+    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=[*RUN_COLS, "kpi", "value", "status"])
+
+
+def tier_contrast(df: pd.DataFrame, strata_list: Iterable[Stratum], controllers: Sequence[str]) -> pd.DataFrame:
+    """Within each controller: paired Tier-2 vs Tier-1 per run (Wilcoxon, Cliff's delta), Holm over controllers."""
+    out = []
+    for st in strata_list:
+        sub = df[st.mask(df)]
+        for metric, (t1, t2) in TIER_METRICS.items():
+            w = _run_wide(sub, [t1, t2])
+            if t1 not in w or t2 not in w:
+                continue
+            rows = []
+            for ctrl in controllers:
+                g = w[(w["controller"] == ctrl)].dropna(subset=[t1, t2])
+                a, b = g[t1].to_numpy(float), g[t2].to_numpy(float)
+                d = b - a
+                if d.size == 0:
+                    continue
+                nz = int(np.count_nonzero(np.abs(d) > 1e-12))
+                p = float(stats.wilcoxon(b, a, zero_method="pratt").pvalue) if nz else 1.0
+                delta = cliffs_delta(b, a)
+                rows.append({"stratum_level": st.level, "stratum": st.name, "metric": metric, "controller": ctrl,
+                             "n_runs": int(d.size), "mean_tier1": float(a.mean()), "mean_tier2": float(b.mean()),
+                             "median_tier1": float(np.median(a)), "median_tier2": float(np.median(b)),
+                             "mean_gap": float(d.mean()), "median_gap": float(np.median(d)),
+                             "share_tier2_slower": float((d > 0).mean()), "p_wilcoxon": p,
+                             "cliffs_delta_t2_vs_t1": delta, "cliffs_magnitude": cliffs_magnitude(delta)})
+            for r, padj in zip(rows, holm([r["p_wilcoxon"] for r in rows])):
+                r["p_wilcoxon_holm"] = padj
+                r["tier1_prioritised"] = bool(padj < ALPHA and r["cliffs_delta_t2_vs_t1"] > 0)
+            out.extend(rows)
+    return pd.DataFrame(out)
+
+
+# ------------------------------------------------------------------------------------------
+# RQ1: EV SLA compliance (operationalised in M5; see docs/walkthrough-m5.md)
+# ------------------------------------------------------------------------------------------
+
+def sla_criteria() -> list[str]:
+    return ([f"deadline_k{k:.2f}" for k in SLA_KAPPAS]
+            + [f"nfpa_{int(s)}s_mean" for s in NFPA_LIMITS_S] + [f"nfpa_{int(s)}s_all" for s in NFPA_LIMITS_S])
+
+
+def sla_flags(df: pd.DataFrame) -> pd.DataFrame:
+    """Per-run pass/fail for every SLA criterion (metrics.json stores per-run EV means, not per-EV values).
+
+    - deadline_kK: mean EV travel <= K x T_ff, where T_ff = mean EV duration - mean EV time loss.
+    - nfpa_Xs_mean: mean EV travel <= X s; nfpa_Xs_all: every EV (max duration) <= X s.
+    A run with any unfinished EV fails every criterion (its duration is right-censored at the horizon).
+    """
+    need = ["ev_duration_s", "ev_time_loss_s", "ev_duration_max_s", "ev_unfinished"]
+    w = _run_wide(df, need).dropna(subset=need)
+    dur, loss, dmax = w["ev_duration_s"], w["ev_time_loss_s"], w["ev_duration_max_s"]
+    finished = w["ev_unfinished"] <= 0
+    t_ff = dur - loss
+    out = w[[*RUN_COLS, "status"]].copy()
+    out["t_ff_s"] = t_ff
+    out["duration_over_tff"] = np.where(t_ff > 0, dur / t_ff.where(t_ff > 0), np.inf)
+    out["all_evs_finished"] = finished
+    for k in SLA_KAPPAS:
+        out[f"deadline_k{k:.2f}"] = finished & (t_ff > 0) & (dur <= k * t_ff + 1e-9)
+    for s in NFPA_LIMITS_S:
+        out[f"nfpa_{int(s)}s_mean"] = finished & (dur <= s + 1e-9)
+        out[f"nfpa_{int(s)}s_all"] = finished & (dmax <= s + 1e-9)
+    return out
+
+
+def sla_rates(flags: pd.DataFrame, strata_list: Iterable[Stratum], controllers: Sequence[str]) -> pd.DataFrame:
+    rows = []
+    for st in strata_list:
+        sub = flags[st.mask(flags)]
+        for crit in sla_criteria():
+            for ctrl in controllers:
+                v = sub.loc[sub["controller"] == ctrl, crit].astype(bool)
+                if len(v):
+                    rows.append({"stratum_level": st.level, "stratum": st.name, "criterion": crit,
+                                 "controller": ctrl, "n_runs": int(len(v)), "pass_rate": float(v.mean())})
+    return pd.DataFrame(rows)
+
+
+def mcnemar_exact(b: int, c: int) -> float:
+    """Exact (binomial) McNemar p-value for discordant counts b (treatment-only pass) and c."""
+    return 1.0 if b + c == 0 else float(stats.binomtest(b, b + c, 0.5).pvalue)
+
+
+def sla_mcnemar(flags: pd.DataFrame, strata_list: Iterable[Stratum], comparators: Sequence[str],
+                treatment: str = TREATMENT) -> pd.DataFrame:
+    """Paired compliance of GW_RTOS vs each comparator on CRN blocks; Holm over the 7 per (criterion, stratum)."""
+    out = []
+    for st in strata_list:
+        sub = flags[st.mask(flags)]
+        for crit in sla_criteria():
+            wide = sub.pivot_table(index=list(BLOCK_COLS), columns="controller", values=crit, aggfunc="first")
+            rows = []
+            for comp in comparators:
+                if comp not in wide or treatment not in wide:
+                    continue
+                pair = wide[[treatment, comp]].dropna().astype(bool)
+                n = len(pair)
+                gw, cp = pair[treatment].to_numpy(), pair[comp].to_numpy()
+                b, c = int((gw & ~cp).sum()), int((~gw & cp).sum())
+                diff = (b - c) / n if n else math.nan
+                se = math.sqrt(max(b + c - (b - c) ** 2 / n, 0.0)) / n if n else math.nan
+                rows.append({"stratum_level": st.level, "stratum": st.name, "criterion": crit, "comparator": comp,
+                             "n_pairs": n, "rate_gw": float(gw.mean()) if n else math.nan,
+                             "rate_comparator": float(cp.mean()) if n else math.nan,
+                             "rate_diff_gw_minus_comp": diff, "ci95_low": diff - 1.96 * se,
+                             "ci95_high": diff + 1.96 * se, "gw_only_pass": b, "comp_only_pass": c,
+                             "p_mcnemar": mcnemar_exact(b, c)})
+            for r, padj in zip(rows, holm([r["p_mcnemar"] for r in rows])):
+                r["p_mcnemar_holm"] = padj
+                r["significant_holm"] = bool(padj < ALPHA)
+            out.extend(rows)
+    return pd.DataFrame(out)

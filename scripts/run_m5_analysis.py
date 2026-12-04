@@ -31,14 +31,21 @@ from src.analysis import m5_figures  # noqa: E402
 from src.analysis.kpis import collect_kpi_rows  # noqa: E402
 from src.analysis.stats_pipeline import (  # noqa: E402
     ANALYSIS_KPIS,
+    SLA_PRIMARY_KAPPA,
     TREATMENT,
+    add_tier_gap_kpis,
     apply_kpi_exclusions,
     describe,
     describe_strata,
     friedman_table,
     pairwise_table,
     pareto_table,
+    sla_criteria,
+    sla_flags,
+    sla_mcnemar,
+    sla_rates,
     strata,
+    tier_contrast,
 )
 from src.batch.cli_support import DEFAULT_RUNS_ROOT  # noqa: E402
 from src.batch.runner import read_record  # noqa: E402
@@ -47,6 +54,8 @@ from src.controllers import CONTROLLER_NAMES  # noqa: E402
 HEADLINE_KPIS = ("ev_duration_s", "ev_waiting_s", "civ_wait_mean_s", "ped_wait_mean_s",
                  "max_starvation_s", "t_settle_paired_s")
 PARETO_Y = ("civ_wait_mean_s", "ped_wait_mean_s", "max_starvation_s")
+RQ1_KPIS = ("ev_time_loss_s", "ev_waiting_count")
+RQ3_KPIS = ("max_jam_m", "arterial_max_jam_m", "spillback_rate", "ev_tier_gap_wait_s", "ev_tier_gap_duration_s")
 
 
 def collect(jobs, root: Path, cache: Path, refresh: bool) -> pd.DataFrame:  # type: ignore[no-untyped-def]
@@ -93,15 +102,17 @@ def main() -> int:
     controllers = list(CONTROLLER_NAMES)
     comparators = [c for c in controllers if c != TREATMENT]
 
-    df = collect(jobs, args.runs_root, stats_dir / "m5_kpi_runs.csv", args.refresh)
-    df = apply_kpi_exclusions(df[df["kpi"].isin(list(ANALYSIS_KPIS))]).copy()
+    raw = apply_kpi_exclusions(collect(jobs, args.runs_root, stats_dir / "m5_kpi_runs.csv", args.refresh))
+    df = pd.concat([raw[raw["kpi"].isin(list(ANALYSIS_KPIS))], add_tier_gap_kpis(raw)], ignore_index=True)
     print(f"[m5] {len(df)} KPI rows from {df[['testbed', 'scenario', 'controller', 'seed']].drop_duplicates().shape[0]} runs "
           f"(expected {len(jobs)}); seeds {seeds[0]}-{seeds[-1]}; beta* = {beta:g}")
     cov = df.groupby("kpi").size().rename("rows").to_frame()
     cov["expected_runs"] = len(jobs)
     cov.loc["t_settle_paired_s", "expected_runs"] = len(jobs) * 7 // 8  # B1_FT excluded by definition
     cov["note"] = ""
-    cov.loc[[k for k in ("ev_tier1_duration_s", "ev_tier2_duration_s") if k in cov.index], "note"] = "runs with >= 1 EV of that tier only"
+    tier_only = [k for k in ("ev_tier2_duration_s", "ev_tier2_waiting_s", "ev_tier_gap_wait_s",
+                             "ev_tier_gap_duration_s") if k in cov.index]
+    cov.loc[tier_only, "note"] = "conflict_multiev runs (Tier-2 EVs present) only"
     cov["non_finite"] = df.groupby("kpi")["value"].apply(lambda s: int((~np.isfinite(s.to_numpy(float))).sum()))
     print("KPI coverage (fewer rows than runs only where the KPI is undefined by construction):")
     print(cov.to_string())
@@ -122,6 +133,17 @@ def main() -> int:
                   ignore_index=True).to_csv(stats_dir / f"pareto_ev_duration_s_vs_{y}.csv", index=False)
         m5_figures.pareto_figure(df, y, controllers, fig_dir)
     m5_figures.effect_size_figure(pw, HEADLINE_KPIS, comparators, fig_dir)
+
+    # ---- RQ1: SLA compliance; RQ3: within-controller Tier-1 vs Tier-2 contrast
+    st_sla = strata(df, ("overall", "testbed", "testbed_saturation"))
+    flags = sla_flags(raw)
+    flags.to_csv(stats_dir / "sla_runs.csv", index=False)
+    rates = sla_rates(flags, st_sla, controllers)
+    rates.to_csv(stats_dir / "sla_rates.csv", index=False)
+    mc = sla_mcnemar(flags, st_sla, comparators)
+    mc.to_csv(stats_dir / "sla_mcnemar.csv", index=False)
+    tc = tier_contrast(raw[raw["ev_profile"] == "conflict_multiev"], st_sla, controllers)
+    tc.to_csv(stats_dir / "tier_contrast.csv", index=False)
 
     # ---- headline print
     print("\n== MEDIAN [IQR] per controller, overall (1,080 paired blocks) ==")
@@ -160,6 +182,30 @@ def main() -> int:
               + "; ".join(f"GW dominates {r.split('__')[1]} in {int(sc_t[r].sum())}/36 scenarios"
                           for r in t.columns if r.startswith("gw_dominates__")))
             print(ts[["stratum", "front", "dominates_gw"]].to_string(index=False))
+    print("\n== RQ1/RQ3 additions: GW_RTOS vs comparators [all] ==")
+    s = pw[(pw["stratum"] == "all") & pw["kpi"].isin(RQ1_KPIS + RQ3_KPIS)]
+    s = s.assign(cell=s.apply(lambda r: f"{r['pct_change_vs_comparator']:+.1f}% d={r['cliffs_delta']:+.2f} "
+                                        f"p={r['p_wilcoxon_holm']:.0e}", axis=1))
+    print(s.pivot(index="comparator", columns="kpi", values="cell").reindex(comparators).to_string())
+    om = desc[(desc["stratum"] == "all") & desc["kpi"].isin(RQ1_KPIS + RQ3_KPIS)]
+    om = om.assign(cell=om.apply(lambda r: f"{r['median']:.3g} [{r['q1']:.3g}-{r['q3']:.3g}] mean {r['mean']:.3g}", axis=1))
+    print(om.pivot(index="controller", columns="kpi", values="cell").reindex(controllers).to_string())
+    print("\n== SLA pass rates, % (overall | testbed_a | testbed_b) ==")
+    piv = rates[rates["stratum_level"].isin(["overall", "testbed"])].pivot_table(
+        index="controller", columns=["criterion", "stratum"], values="pass_rate")
+    for crit in sla_criteria():
+        print(f"-- {crit}" + ("  [PRIMARY]" if crit == f"deadline_k{SLA_PRIMARY_KAPPA:.2f}" else ""))
+        print((piv[crit] * 100).round(1).reindex(controllers).to_string())
+    print("\n== SLA McNemar GW_RTOS vs comparators (overall): rate diff GW - comp, Holm p ==")
+    m0 = mc[mc["stratum"] == "all"]
+    m0 = m0.assign(cell=m0.apply(lambda r: f"{100 * r['rate_diff_gw_minus_comp']:+.1f}pp p={r['p_mcnemar_holm']:.0e}",
+                                 axis=1))
+    print(m0.pivot(index="comparator", columns="criterion", values="cell").reindex(comparators)[sla_criteria()].to_string())
+    print("\n== Tier-1 vs Tier-2 within controller (conflict_multiev, overall) ==")
+    t0 = tc[tc["stratum"] == "all"]
+    print(t0[["metric", "controller", "n_runs", "mean_tier1", "mean_tier2", "mean_gap", "median_gap",
+              "share_tier2_slower", "cliffs_delta_t2_vs_t1", "p_wilcoxon_holm", "tier1_prioritised"]]
+          .round(3).to_string(index=False))
     print(f"\n[m5] stats -> {stats_dir}; figures -> {fig_dir}")
     return 0
 

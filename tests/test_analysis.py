@@ -127,7 +127,13 @@ def test_tier_kpis_skip_parser_zero_placeholder_when_tier_absent(tmp_path: Path)
     _write_json_atomic(job.record_path(tmp_path), {"status": "ok", "flags": []})
     _write_json_atomic(job.metrics_path(tmp_path), {"tripinfo": {
         "ev_duration_mean_s": 250.0, "ev_tier1_count": 3, "ev_tier1_duration_mean_s": 250.0,
-        "ev_tier2_count": 0, "ev_tier2_duration_mean_s": 0.0}})
+        "ev_tier2_count": 0, "ev_tier2_duration_mean_s": 0.0, "ev_tier1_waiting_time_mean_s": 4.0,
+        "ev_tier2_waiting_time_mean_s": 0.0, "ev_time_loss_mean_s": 90.0, "ev_waiting_count_mean": 1.5,
+        "ev_duration_max_s": 260.0, "ev_unfinished_count": 0},
+        "queue": {"max_jam_length_m": 180.0, "arterial_max_jam_m": 120.0, "spillback_rate": 0.07}})
     got = {r["kpi"]: r["value"] for r in collect_kpi_rows([job], tmp_path)}
-    assert got["ev_tier1_duration_s"] == 250.0
-    assert "ev_tier2_duration_s" not in got
+    assert got["ev_tier1_duration_s"] == 250.0 and got["ev_tier1_waiting_s"] == 4.0
+    assert "ev_tier2_duration_s" not in got and "ev_tier2_waiting_s" not in got
+    assert (got["ev_time_loss_s"], got["ev_waiting_count"], got["ev_duration_max_s"], got["ev_unfinished"]) == (
+        90.0, 1.5, 260.0, 0.0)
+    assert (got["max_jam_m"], got["arterial_max_jam_m"], got["spillback_rate"]) == (180.0, 120.0, 0.07)

@@ -49,6 +49,19 @@ SECONDARY_KPIS: tuple[KpiSpec, ...] = (
             defined_if_count=("tripinfo", "ev_tier2_count")),
     KpiSpec("civ_throughput_vph", ("tripinfo", "civ_throughput_vph"), "veh/h"),
     KpiSpec("mean_cpu_ms", ("kernel_summary", "mean_cpu_ms"), "ms"),
+    # RQ1 (M5): EV time loss and number of stops; max duration / unfinished count feed the SLA criteria
+    KpiSpec("ev_time_loss_s", ("tripinfo", "ev_time_loss_mean_s"), "s"),
+    KpiSpec("ev_waiting_count", ("tripinfo", "ev_waiting_count_mean"), "count"),
+    KpiSpec("ev_duration_max_s", ("tripinfo", "ev_duration_max_s"), "s"),
+    KpiSpec("ev_unfinished", ("tripinfo", "ev_unfinished_count"), "count"),
+    # RQ3 (M5): per-tier EV waiting, network/arterial max jam, spillback rate (queue >= 85% of lane)
+    KpiSpec("ev_tier1_waiting_s", ("tripinfo", "ev_tier1_waiting_time_mean_s"), "s",
+            defined_if_count=("tripinfo", "ev_tier1_count")),
+    KpiSpec("ev_tier2_waiting_s", ("tripinfo", "ev_tier2_waiting_time_mean_s"), "s",
+            defined_if_count=("tripinfo", "ev_tier2_count")),
+    KpiSpec("max_jam_m", ("queue", "max_jam_length_m"), "m"),
+    KpiSpec("arterial_max_jam_m", ("queue", "arterial_max_jam_m"), "m"),
+    KpiSpec("spillback_rate", ("queue", "spillback_rate"), "fraction"),
 )
 
 ALL_KPIS: tuple[KpiSpec, ...] = PRIMARY_KPIS + SECONDARY_KPIS
