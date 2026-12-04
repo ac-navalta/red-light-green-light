@@ -118,3 +118,16 @@ def test_collect_kpi_rows_paired_t_settle_from_sidecars(tmp_path: Path) -> None:
     assert got["t_settle_paired_s"] == pytest.approx(40.0, abs=5.0)
     assert "ev_tier1_duration_s" not in got  # Missing values are never imputed
     json.dumps(rows)
+
+
+def test_tier_kpis_skip_parser_zero_placeholder_when_tier_absent(tmp_path: Path) -> None:
+    """The XML parser writes 0.0 for a tier mean when no EV of that tier ran; that is not data."""
+    job = make_job("GW_RTOS", "testbed_a", "vc_082", "burst_3ev", "ped_los_e", seed=1001)
+    job.seed_dir(tmp_path).mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(job.record_path(tmp_path), {"status": "ok", "flags": []})
+    _write_json_atomic(job.metrics_path(tmp_path), {"tripinfo": {
+        "ev_duration_mean_s": 250.0, "ev_tier1_count": 3, "ev_tier1_duration_mean_s": 250.0,
+        "ev_tier2_count": 0, "ev_tier2_duration_mean_s": 0.0}})
+    got = {r["kpi"]: r["value"] for r in collect_kpi_rows([job], tmp_path)}
+    assert got["ev_tier1_duration_s"] == 250.0
+    assert "ev_tier2_duration_s" not in got

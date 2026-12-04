@@ -24,6 +24,9 @@ class KpiSpec:
     path: tuple[str, ...]
     unit: str
     abs_tol_floor_is_step: bool = False  # FHWA abs tolerance floor = one simulation step
+    # Count path that must be > 0 for the KPI to exist. The XML parser writes 0.0 for a tier mean
+    # when the run has no EV of that tier; that placeholder is not a measurement and is skipped.
+    defined_if_count: tuple[str, ...] = ()
 
 
 # KPIs that drive FHWA replication sizing (user decision, M4 plan)
@@ -40,8 +43,10 @@ SECONDARY_KPIS: tuple[KpiSpec, ...] = (
     KpiSpec("max_starvation_s", ("kernel_summary", "max_phase_starvation_s"), "s"),
     KpiSpec("civ_wait_p95_s", ("tripinfo", "civ_waiting_time_stats", "p95"), "s"),
     KpiSpec("co2_kg", ("tripinfo", "co2_total_kg"), "kg"),
-    KpiSpec("ev_tier1_duration_s", ("tripinfo", "ev_tier1_duration_mean_s"), "s"),
-    KpiSpec("ev_tier2_duration_s", ("tripinfo", "ev_tier2_duration_mean_s"), "s"),
+    KpiSpec("ev_tier1_duration_s", ("tripinfo", "ev_tier1_duration_mean_s"), "s",
+            defined_if_count=("tripinfo", "ev_tier1_count")),
+    KpiSpec("ev_tier2_duration_s", ("tripinfo", "ev_tier2_duration_mean_s"), "s",
+            defined_if_count=("tripinfo", "ev_tier2_count")),
     KpiSpec("civ_throughput_vph", ("tripinfo", "civ_throughput_vph"), "veh/h"),
     KpiSpec("mean_cpu_ms", ("kernel_summary", "mean_cpu_ms"), "ms"),
 )
@@ -123,6 +128,8 @@ def collect_kpi_rows(
         metrics = _load_json(job.metrics_path(root)) or {}
         rec = read_record(job, root) or {}
         for spec in ALL_KPIS:
+            if spec.defined_if_count and not (_dig(metrics, spec.defined_if_count) or 0.0) > 0.0:
+                continue
             if spec.name == "t_settle_paired_s":
                 value = paired_t_settle(job, root, b1_baseline(job))
             else:
