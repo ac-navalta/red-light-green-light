@@ -26,6 +26,10 @@
 
 ## Reviewer-driven experiments
 - [ ] P1 Teleport disabled: override `time_to_teleport` (abbrev `tt`, default 300) replacing the hard-coded value in `src/demand/generator.py`; pilot then full set → `results/r1/tt_off/`
+  - [x] Override `time_to_teleport` (default 300 reproduces m5; -1 disables); KPIs `veh_in_network_end` (statistic.vehicles_running) and `veh_unfinished` (tripinfo.civ_unfinished_count) in the exporter; T_settle paired with the B1_FT run sharing `time_to_teleport`
+  - [x] `scripts/r1_tt_off_pilot.sh` (640 runs) and `scripts/r1_tt_off_full.sh [all|reduced]` (8,640 / 3,240 runs), `--workers 60`, no S3; 2-run smoke test passed (`results/r1/tt_off_smoke`)
+  - [ ] Pilot launched by the user on the 64-vCPU Spot instance
+  - [ ] Full set launched; export `kpi_runs_long.csv` and note of runs with `veh_in_network_end > 0` per controller × testbed
 - [ ] P2 R2 ablation: controller `A3_NoR2`; override `enable_commit_retarget` (abbrev `r2`) → `results/r1/a3_nor2/`, `results/r1/baselines_nor2/`
 - [ ] P3 Max-pressure baseline: `B6_MaxPressure` in `src/controllers/b6_max_pressure.py`, registered in `CONTROLLER_REGISTRY`, routed through SafetyGuard, with tests → `results/r1/b6_mp/`
 - [ ] P4 Measured bound terms (n_p, Q, C_clr, L_isr) for Corollary 1
