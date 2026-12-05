@@ -49,6 +49,10 @@ _OVERRIDE_ABBREV: dict[str, str] = {
     "gamma_amortize": "ga",
     "d_max_s": "dmax",
     "enable_spillback_gate": "sg",
+    # R1 reviewer-driven behaviours (fields added to ControllerRunConfig by their own prompts)
+    "time_to_teleport": "tt",
+    "enable_commit_retarget": "r2",
+    "ssm": "ssm",
 }
 
 # Per-run files (`<run_key>.<suffix>`) mirrored by the optional S3 sync
