@@ -7,7 +7,7 @@ Reads the finished M5 factorial runs (built exactly as scripts/run_factorial.py 
 Every number is computed from metrics.json / record.json; nothing is imputed. Flagged runs (collisions
 or teleports) are kept (zero survivor bias) and counted in the descriptives.
 
-    .\\.venv\\Scripts\\python.exe scripts\\run_m5_analysis.py
+    python scripts/run_m5_analysis.py
 """
 
 from __future__ import annotations

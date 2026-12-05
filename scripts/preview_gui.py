@@ -6,7 +6,7 @@ paired-CRN routes (copied from the run store when they exist, otherwise generate
 and WITHOUT `--start`: the GUI opens paused, press Run (or Ctrl+A) to start. Every SUMO output,
 route copy, and kernel log goes to a fresh OS temp directory, so results/ is never written.
 
-    .\\.venv\\Scripts\\python.exe scripts\\preview_gui.py --testbed testbed_b --scenario vc_105_burst_3ev_ped_los_e --controller GW_RTOS --seed 1002
+    python scripts/preview_gui.py --testbed testbed_b --scenario vc_105_burst_3ev_ped_los_e --controller GW_RTOS --seed 1002
 """
 
 from __future__ import annotations

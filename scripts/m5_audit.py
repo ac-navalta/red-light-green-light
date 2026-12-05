@@ -7,7 +7,7 @@ built exactly as scripts/run_factorial.py builds them. Writes results/m5/audit/*
   3. Pillar 3 activation (PRE_FLUSH_IRQ) and paired GW_RTOS vs A2_NoSpillback divergence,
   4. collision concentration and 11-worker CPU-per-step statistics.
 
-    .\\.venv\\Scripts\\python.exe scripts\\m5_audit.py
+    python scripts/m5_audit.py
 """
 
 from __future__ import annotations

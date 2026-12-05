@@ -4,10 +4,9 @@ Matrix: 2 testbeds x 3 V/C x 3 EV profiles x 2 ped regimes = 36 scenarios x 8 co
 x 4 paired seeds (1001-1004) = 1,152 libsumo runs. GW_RTOS and A2_NoSpillback use the beta
 locked by the sensitivity sweep (`results/m4/locked_params.json`); A1_NoDebt forces beta = 0.
 
-Typical use (standalone PowerShell, repo root):
-    $env:USE_LIBSUMO = "1"
-    .\\.venv\\Scripts\\python.exe scripts\\run_pilot.py --dry-run
-    .\\.venv\\Scripts\\python.exe scripts\\run_pilot.py --workers 11 --prune-raw-after-metrics
+Typical use (Linux, repo root; `source .venv/bin/activate` and `export USE_LIBSUMO=1` first):
+    python scripts/run_pilot.py --dry-run
+    python scripts/run_pilot.py --workers 3 --prune-raw-after-metrics
 """
 
 from __future__ import annotations

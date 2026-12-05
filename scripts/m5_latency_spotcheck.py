@@ -11,8 +11,8 @@ Each replay must reproduce the stored metrics.json (CPU/wall/path fields exclude
 reported. Nothing under results/m5/ or the run store is written; the temp runs are deleted and only
 the summary CSV goes to --out-csv.
 
-    $env:USE_LIBSUMO = "1"
-    .\\.venv\\Scripts\\python.exe scripts\\m5_latency_spotcheck.py
+    export USE_LIBSUMO=1
+    python scripts/m5_latency_spotcheck.py
 """
 
 from __future__ import annotations

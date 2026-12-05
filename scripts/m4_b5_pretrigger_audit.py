@@ -12,8 +12,8 @@ stored pilot run. Any difference is reported, because a passive observer must re
 
 Writes results/m4/diagnostics/b5_pretrigger_audit.csv. Replays go to a scratch root, deleted per run.
 
-    $env:USE_LIBSUMO = "1"
-    .\\.venv\\Scripts\\python.exe scripts\\m4_b5_pretrigger_audit.py --workers 11
+    export USE_LIBSUMO=1
+    python scripts/m4_b5_pretrigger_audit.py --workers 3
 """
 
 from __future__ import annotations
