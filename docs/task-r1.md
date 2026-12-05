@@ -1,0 +1,31 @@
+# GreenWave-RTOS Phase 2 Master Task List: Revision R1 (peer review)
+
+> Milestones 1–5: see `docs/task-m4.md` and `docs/walkthrough-m5.md` (all complete; tag `m5-complete`). This file tracks the post-review revision of the TRIAGE paper ("Red Light, Green Light").
+
+## Ground rules for R1
+- Work on branch `revision-r1`, cut from `main` (code identical to `m5-complete`).
+- Never modify or delete anything under `results/m4/` or `results/m5/`. Every new batch writes to its own fresh `--runs-root` under `results/r1/<experiment>/runs`.
+- Every new behaviour is a new override key with an entry in `_OVERRIDE_ABBREV` (`src/batch/runner.py`), so its runs get a distinct `config_tag` and file name. Defaults must reproduce `m5-complete` bit-for-bit (guarded by a pytest).
+- Simulation batches run on an AWS EC2 Linux instance (c7a.16xlarge Spot, Python 3.13.7, SUMO 1.28.0). On Linux use `.venv/bin/python` and `.venv/bin/pytest` instead of the Windows paths in `CLAUDE.md`.
+- BATCH RULE: Claude Code runs only quick checks (parity test, pytest, a 2-run smoke test of any new script). Every batch, pilots included, is written as `scripts/r1_<experiment>.sh`, started in detached tmux, and left to run. Claude Code does not monitor batches.
+- Statistics for the paper are computed outside the repo; R1 hands back `kpi_runs_long.csv` files in the format of `m5_kpi_runs.csv`.
+
+## Environment & parity (Prompt A)
+- [ ] Linux venv with pinned versions; full pytest suite passes
+- [ ] Release assets verified (`sha256sum -c SHA256SUMS.txt`) and extracted
+- [ ] Parity test: 8 archived cells rerun into `results/r1/parity/runs`; `results/r1/env/parity_report.csv`; verdict PASS/FAIL
+- [ ] Resumability confirmed (interrupt/restart test); `--s3-sync` added to `run_factorial.py` and `run_sensitivity.py`
+- [ ] If PARITY FAIL: `scripts/r1_m5_aws.sh` (full factorial, sensitivity sweeps, latency spot check) into `results/r1/m5_aws/` and `results/r1/m4_aws/`
+
+## Infrastructure (Prompt 0)
+- [ ] `--seeds`, `--scenarios`, `--controllers`, repeatable `--override key=value` on `run_factorial.py`
+- [ ] Defaults-reproduce-m5 pytest (testbed_a, vc_082_single_ev_ped_moderate, seed 1001)
+- [ ] `scripts/export_kpi_long.py --runs-root <root> --out <csv>` reusing `collect()` from `run_m5_analysis.py`
+
+## Reviewer-driven experiments
+- [ ] P1 Teleport disabled: override `time_to_teleport` (abbrev `tt`, default 300) replacing the hard-coded value in `src/demand/generator.py`; pilot then full set → `results/r1/tt_off/`
+- [ ] P2 R2 ablation: controller `A3_NoR2`; override `enable_commit_retarget` (abbrev `r2`) → `results/r1/a3_nor2/`, `results/r1/baselines_nor2/`
+- [ ] P3 Max-pressure baseline: `B6_MaxPressure` in `src/controllers/b6_max_pressure.py`, registered in `CONTROLLER_REGISTRY`, routed through SafetyGuard, with tests → `results/r1/b6_mp/`
+- [ ] P4 Measured bound terms (n_p, Q, C_clr, L_isr) for Corollary 1
+- [ ] P5 Surrogate safety measures: override `ssm` (abbrev `ssm`, default false) → `results/r1/ssm/`
+- [ ] Hand-back: one `kpi_runs_long.csv` per experiment plus the notes each prompt asks for
