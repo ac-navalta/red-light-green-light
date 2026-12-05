@@ -10,10 +10,15 @@ reuse happens.
 The runner refuses to start unless locked_N.json holds a fixed lock and its beta matches
 locked_params.json, so M5 cannot silently run against a stale design.
 
-Typical use (standalone PowerShell, repo root):
-    $env:USE_LIBSUMO = "1"
-    .\\.venv\\Scripts\\python.exe scripts\\run_factorial.py --dry-run --workers 11 --prune-raw-after-metrics
-    .\\.venv\\Scripts\\python.exe scripts\\run_factorial.py --workers 11 --prune-raw-after-metrics
+The batch is resumable: a run whose record and metrics.json are already complete is skipped,
+so re-running the same command after an interruption only executes the missing runs.
+
+Typical use (Linux, repo root):
+    source .venv/bin/activate
+    export USE_LIBSUMO=1
+    python scripts/run_factorial.py --dry-run --workers 3 --prune-raw-after-metrics
+    python scripts/run_factorial.py --workers 3 --prune-raw-after-metrics
+    python scripts/run_factorial.py --workers 3 --prune-raw-after-metrics --s3-sync s3://<bucket>/<prefix>
 """
 
 from __future__ import annotations
@@ -30,7 +35,12 @@ for _p in (REPO_ROOT, REPO_ROOT / "scripts"):
 
 from run_pilot import DEFAULT_LOCKED_PARAMS, TESTBEDS, build_jobs  # noqa: E402
 
-from src.batch.cli_support import DEFAULT_CALIBRATION, DEFAULT_RUNS_ROOT, dry_run_report  # noqa: E402
+from src.batch.cli_support import (  # noqa: E402
+    DEFAULT_CALIBRATION,
+    DEFAULT_RUNS_ROOT,
+    add_s3_sync_argument,
+    dry_run_report,
+)
 from src.batch.runner import RunJob, default_workers, run_batch  # noqa: E402
 
 DEFAULT_LOCKED_N = Path("results") / "m4" / "pilot" / "locked_N.json"
@@ -75,6 +85,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--calibration-file", type=Path, default=DEFAULT_CALIBRATION)
     p.add_argument("--contention", type=float, default=1.5)
     p.add_argument("--dry-run", action="store_true", help="Enumerate jobs and estimate budget only.")
+    add_s3_sync_argument(p)
     return p.parse_args()
 
 
@@ -97,7 +108,8 @@ def main() -> int:
     run_batch(jobs, args.runs_root, workers=args.workers,
               prune_raw_after_metrics=args.prune_raw_after_metrics,
               keep_raw_seed=args.keep_raw_seed,
-              manifest_path=args.output_dir / "manifest.csv")
+              manifest_path=args.output_dir / "manifest.csv",
+              s3_sync=args.s3_sync)
     print(f"[m5] batch finished; manifest -> {args.output_dir / 'manifest.csv'}. "
           "KPI aggregation and statistics are the M5 analysis step.")
     return 0
