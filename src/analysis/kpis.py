@@ -64,7 +64,21 @@ SECONDARY_KPIS: tuple[KpiSpec, ...] = (
     KpiSpec("spillback_rate", ("queue", "spillback_rate"), "fraction"),
 )
 
-ALL_KPIS: tuple[KpiSpec, ...] = PRIMARY_KPIS + SECONDARY_KPIS
+# R1 (P1, teleport disabled): gridlock retention. Both are read from fields metrics.json has always
+# held, so default runs stay bit-for-bit identical to m5-complete.
+R1_KPIS: tuple[KpiSpec, ...] = (
+    # Vehicles still in the network when the run closes at t = 4,200 s (SUMO statistic "running")
+    KpiSpec("veh_in_network_end", ("statistic", "vehicles_running"), "count"),
+    # Civilian trips departed at or after the 600 s warm-up that did not finish (write-unfinished)
+    KpiSpec("veh_unfinished", ("tripinfo", "civ_unfinished_count"), "count"),
+)
+
+ALL_KPIS: tuple[KpiSpec, ...] = PRIMARY_KPIS + SECONDARY_KPIS + R1_KPIS
+
+# Overrides that change the simulated world rather than the controller. The paired B1_FT baseline
+# for T_settle must share them (e.g. a teleport-disabled run is paired with a teleport-disabled
+# B1_FT run). Defaults are dropped by make_job, so m5 pairing is unchanged.
+ENVIRONMENT_OVERRIDES: tuple[str, ...] = ("step_length_s", "time_to_teleport")
 KPI_BY_NAME: dict[str, KpiSpec] = {k.name: k for k in ALL_KPIS}
 
 
@@ -116,8 +130,11 @@ def collect_kpi_rows(
     b1_cache: dict[RunJob, float | None] = {}
 
     def b1_baseline(job: RunJob) -> float | None:
-        # Paired non-EVP baseline: B1_FT on the same (testbed, scenario, seed, step, horizon),
-        # whether or not that B1 run belongs to `jobs` (e.g. sensitivity reuses pilot B1 runs).
+        # Paired non-EVP baseline: B1_FT on the same (testbed, scenario, seed, horizon) and the
+        # same environment overrides (step, time-to-teleport), whether or not that B1 run belongs
+        # to `jobs` (e.g. sensitivity reuses pilot B1 runs).
+        env = {k: v for k, v in job.overrides if k in ENVIRONMENT_OVERRIDES}
+        env.setdefault("step_length_s", job.step_length_s)
         b1_job = make_job(
             b1_baseline_controller,
             job.testbed,
@@ -127,7 +144,7 @@ def collect_kpi_rows(
             job.seed,
             sim_horizon_s=job.sim_horizon_s,
             warmup_s=job.warmup_s,
-            step_length_s=job.step_length_s,
+            **env,
         )
         if b1_job not in b1_cache:
             side = _load_json(b1_job.cross_series_path(root))
