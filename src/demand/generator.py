@@ -338,8 +338,14 @@ def build_benchmark_sumo_command(
     step_length_s: float = 1.0,
     gui: bool = False,
     run_prefix: str = "run",
+    time_to_teleport_s: float = 300.0,
 ) -> tuple[list[str], dict[str, Path]]:
-    """Construct the exact SUMO CLI argument list enforcing all benchmark rules."""
+    """Construct the exact SUMO CLI argument list enforcing all benchmark rules.
+
+    `time_to_teleport_s` is SUMO's `--time-to-teleport` (default 300 s, as in m5-complete; a
+    negative value such as -1 disables teleporting). It is written with `:g`, so the default is
+    the same "300" token as before.
+    """
     paths = resolve_testbed_paths(testbed)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -368,7 +374,7 @@ def build_benchmark_sumo_command(
         "--pedestrian.striping.dawdling",
         "0.15",
         "--time-to-teleport",
-        "300",
+        f"{float(time_to_teleport_s):g}",
         "--tripinfo-output",
         str(outputs["tripinfo"]),
         "--tripinfo-output.write-unfinished",

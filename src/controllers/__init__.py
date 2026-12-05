@@ -105,6 +105,7 @@ def run_controller_scenario(
         step_length_s=cfg.step_length_s,
         gui=gui,
         run_prefix=effective_prefix,
+        time_to_teleport_s=cfg.time_to_teleport,
     )
 
     kernel_csv_path = out_dir / f"{effective_prefix}.kernel.csv"

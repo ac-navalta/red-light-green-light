@@ -50,7 +50,7 @@ CONTROLLERS = ("GW_RTOS", "B1_FT")
 
 # Every R1 override key, at its default value. Each reviewer prompt that adds a key adds it here
 # (e.g. "time_to_teleport=300", "enable_commit_retarget=true", "ssm=false").
-NEW_FLAG_DEFAULTS: tuple[str, ...] = ()
+NEW_FLAG_DEFAULTS: tuple[str, ...] = ("time_to_teleport=300",)
 
 
 def _reference_root() -> Path | None:

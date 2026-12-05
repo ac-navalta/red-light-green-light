@@ -46,6 +46,9 @@ class ControllerRunConfig:
     latency_compensation: bool = True  # Pillar 1 DD* adds Delta_comm = tau_V2X * EVS
     queue_sensing: str = "e2"          # "e2" | "fusion" | "v2x_only" (see BaseSignalController)
     cv_detector_zone_m: float = 80.0   # Near-stopbar fixed-detector zone for "fusion" sensing
+    # R1 P1: SUMO --time-to-teleport [s]. 300 reproduces m5-complete; -1 disables teleporting so
+    # gridlocked vehicles stay in the network.
+    time_to_teleport: float = 300.0
 
 
 @dataclass(frozen=True)

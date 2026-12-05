@@ -391,6 +391,7 @@ def execute_run(
             step_length_s=cfg.step_length_s,
             gui=False,
             run_prefix=prefix,
+            time_to_teleport_s=cfg.time_to_teleport,
         )
         e2_out = seed_dir / f"{prefix}.e2.xml"
         private_add = _write_private_e2_additional(
