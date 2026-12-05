@@ -3,7 +3,7 @@
 Reads only finished M4 outputs (record.json, SUMO errors.log, pilot_runs.csv); launches no SUMO.
 Writes CSV/JSON tables to results/m4/diagnostics/ and prints a condensed report.
 
-    .\\.venv\\Scripts\\python.exe scripts\\m4_diagnostics.py
+    python scripts/m4_diagnostics.py
 """
 
 from __future__ import annotations

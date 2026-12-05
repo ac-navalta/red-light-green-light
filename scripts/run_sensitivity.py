@@ -6,12 +6,11 @@ Stage 2:  --factors tau penetration step       -> runs at the locked beta*
 Scope: 8 stress scenarios (both testbeds x {vc_082, vc_105} x {burst_3ev, conflict_multiev} x
 ped_los_e) x paired seeds 1001-1010, GW_RTOS only, plus paired B1_FT baselines for T_settle.
 
-Typical use (standalone PowerShell, repo root):
-    $env:USE_LIBSUMO = "1"
-    .\\.venv\\Scripts\\python.exe scripts\\run_sensitivity.py --factors beta --dry-run
-    .\\.venv\\Scripts\\python.exe scripts\\run_sensitivity.py --factors beta --workers 11 --prune-raw-after-metrics
-    .\\.venv\\Scripts\\python.exe scripts\\run_sensitivity.py --factors tau penetration step --dry-run
-    .\\.venv\\Scripts\\python.exe scripts\\run_sensitivity.py --factors tau penetration step --workers 11 --prune-raw-after-metrics
+Typical use (Linux, repo root; `source .venv/bin/activate` and `export USE_LIBSUMO=1` first):
+    python scripts/run_sensitivity.py --factors beta --dry-run
+    python scripts/run_sensitivity.py --factors beta --workers 3 --prune-raw-after-metrics
+    python scripts/run_sensitivity.py --factors tau penetration step --dry-run
+    python scripts/run_sensitivity.py --factors tau penetration step --workers 3 --prune-raw-after-metrics
 """
 
 from __future__ import annotations
@@ -41,6 +40,7 @@ from src.analysis.sensitivity import (  # noqa: E402
 from src.batch.cli_support import (  # noqa: E402
     DEFAULT_CALIBRATION,
     DEFAULT_RUNS_ROOT,
+    add_s3_sync_argument,
     calibrate_timing,
     dry_run_report,
 )
@@ -69,6 +69,7 @@ def _parse_args() -> argparse.Namespace:
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--calibrate-timing", action="store_true")
     mode.add_argument("--aggregate-only", action="store_true")
+    add_s3_sync_argument(p)
     return p.parse_args()
 
 
@@ -162,7 +163,8 @@ def main() -> int:
         run_batch(jobs, args.runs_root, workers=args.workers,
                   prune_raw_after_metrics=args.prune_raw_after_metrics,
                   keep_raw_seed=args.keep_raw_seed,
-                  manifest_path=args.output_dir / f"manifest_{'_'.join(args.factors)}.csv")
+                  manifest_path=args.output_dir / f"manifest_{'_'.join(args.factors)}.csv",
+                  s3_sync=args.s3_sync)
     aggregate(jobs, tag_map, args, beta_star)
     return 0
 

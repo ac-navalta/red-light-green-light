@@ -12,6 +12,8 @@ Design invariants:
   safety violations are recorded as flags and never silently dropped.
 - **Crash safety:** a run is complete only once its `<run_key>.record.json` has been written
   atomically as the final step. An interrupted run is simply re-executed on resume.
+- **Optional S3 mirror:** with `s3_sync="s3://bucket/prefix"`, each finished run's files (plus the
+  shared route file) are copied to `<prefix>/<testbed>/<scenario>/seed<N>/` with the AWS CLI.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ import csv
 import json
 import multiprocessing as mp
 import os
+import shutil
+import subprocess
 import time
 import traceback
 import xml.etree.ElementTree as ET
@@ -46,6 +50,21 @@ _OVERRIDE_ABBREV: dict[str, str] = {
     "d_max_s": "dmax",
     "enable_spillback_gate": "sg",
 }
+
+# Per-run files (`<run_key>.<suffix>`) mirrored by the optional S3 sync
+RUN_FILE_SUFFIXES: tuple[str, ...] = (
+    "record.json",
+    "metrics.json",
+    "kernel_summary.json",
+    "cross_series.json",
+    "errors.log",
+    "e2.add.xml",
+    "stat.xml",
+    "tripinfo.xml",
+    "personinfo.xml",
+    "queue.xml",
+    "kernel.csv",
+)
 
 # Verbose raw outputs that `prune_raw_after_metrics` may delete after metrics extraction
 _PRUNABLE_OUTPUT_KEYS: tuple[str, ...] = ("tripinfo", "personinfo", "queue", "kernel_csv")
@@ -218,6 +237,48 @@ def job_status(job: RunJob, root: Path | str) -> str:
     if rec.get("status") in DONE_STATUSES and job.metrics_path(root).exists():
         return "done"
     return "error"
+
+
+def parse_s3_uri(uri: str) -> str:
+    """Validate an `s3://bucket[/prefix]` URI and return it without a trailing slash."""
+    if not uri.startswith("s3://") or not uri[len("s3://"):].split("/", 1)[0]:
+        raise ValueError(f"expected s3://<bucket>/<prefix>, got {uri!r}")
+    return uri.rstrip("/")
+
+
+def s3_run_files(job: RunJob, root: Path | str) -> list[str]:
+    """Names of the files in `job`'s seed directory that belong to this run (plus the routes)."""
+    seed_dir = job.seed_dir(root)
+    names = [f"{job.run_key}.{suffix}" for suffix in RUN_FILE_SUFFIXES]
+    names.append(job.rou_path(root).name)
+    return [n for n in names if (seed_dir / n).is_file()]
+
+
+def sync_run_to_s3(
+    job: RunJob,
+    root: Path | str,
+    s3_uri: str,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Copy one finished run's files to `<s3_uri>/<testbed>/<scenario>/seed<N>/`.
+
+    Uses `aws s3 sync` restricted to this run's own files, so files of other runs still being
+    written in the same seed directory are never uploaded half-finished. Returns "" on success,
+    otherwise an error message (a failed upload never changes the run's status).
+    """
+    seed_dir = job.seed_dir(root)
+    rel = seed_dir.relative_to(Path(root)).as_posix()
+    dest = f"{parse_s3_uri(s3_uri)}/{rel}/"
+    cmd = ["aws", "s3", "sync", str(seed_dir), dest, "--only-show-errors", "--exclude", "*"]
+    for name in s3_run_files(job, root):
+        cmd += ["--include", name]
+    try:
+        proc = run(cmd, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return f"{type(exc).__name__}: {exc}"
+    if proc.returncode != 0:
+        return f"aws s3 sync exit {proc.returncode}: {(proc.stderr or '').strip()[:500]}"
+    return ""
 
 
 # ----------------------------------------------------------------------------------------------
@@ -513,9 +574,19 @@ def run_batch(
     keep_raw_seed: int | None = 1001,
     manifest_path: Path | str | None = None,
     log: Callable[[str], None] = print,
+    s3_sync: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Execute all not-yet-completed jobs on a spawn-context libsumo worker pool."""
+    """Execute all not-yet-completed jobs on a spawn-context libsumo worker pool.
+
+    With `s3_sync="s3://bucket/prefix"`, every run that finishes in
+    this batch (ok or flagged) is copied to S3 as soon as it completes.
+    """
     root_s = str(Path(root))
+    if s3_sync is not None:
+        s3_sync = parse_s3_uri(s3_sync)
+        if shutil.which("aws") is None:
+            raise RuntimeError("--s3-sync needs the AWS CLI (`aws`) on PATH")
+    s3_failures: list[str] = []
     n_workers = int(workers or default_workers())
     unique_jobs = sorted(set(jobs))
     pending = [j for j in unique_jobs if job_status(j, root_s) != "done"]
@@ -561,6 +632,12 @@ def run_batch(
                 f"seed{rec['seed']} {rec['run_key']} {rec.get('wall_s', 0):.0f}s "
                 f"| elapsed {elapsed / 3600:.2f} h, ETA {eta_s / 3600:.2f} h{flag_txt}{err_txt}"
             )
+            if s3_sync is not None and rec["status"] in DONE_STATUSES:
+                done_job = _job_for_record(pending, rec)
+                s3_err = sync_run_to_s3(done_job, root_s, s3_sync)
+                if s3_err:
+                    s3_failures.append(f"{done_job.seed_dir(root_s)}/{done_job.run_key}")
+                    log(f"[s3] SYNC FAILED {done_job.run_key} {done_job.seed_dir(root_s)}: {s3_err}")
         pool.close()
     except KeyboardInterrupt:
         log("[batch] interrupted - terminating workers (completed runs are kept; re-run to resume)")
@@ -579,4 +656,20 @@ def run_batch(
     n_err = sum(1 for r in results if r["status"] == "error")
     n_flag = sum(1 for r in results if r["status"] == "flagged")
     log(f"[batch] finished: {len(results) - n_err - n_flag} ok, {n_flag} flagged, {n_err} errors")
+    if s3_sync is not None:
+        log(f"[s3] {len(results) - n_err - len(s3_failures)} run(s) synced to {s3_sync}, "
+            f"{len(s3_failures)} failed")
     return results
+
+
+def _job_for_record(jobs: Sequence[RunJob], rec: dict[str, Any]) -> RunJob:
+    """Map a worker's completion record back to its RunJob."""
+    for job in jobs:
+        if (
+            job.run_key == rec["run_key"]
+            and job.testbed == rec["testbed"]
+            and job.scenario_tag == rec["scenario"]
+            and job.seed == rec["seed"]
+        ):
+            return job
+    raise KeyError(f"no job for record {rec['run_key']} {rec['testbed']} {rec['scenario']} {rec['seed']}")

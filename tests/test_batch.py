@@ -14,8 +14,11 @@ from src.batch.runner import (
     _write_private_e2_additional,
     job_status,
     make_job,
+    parse_s3_uri,
     read_record,
     run_batch,
+    s3_run_files,
+    sync_run_to_s3,
 )
 from src.demand.testbed_registry import resolve_testbed_paths
 
@@ -56,6 +59,60 @@ def test_job_status_resume_semantics(tmp_path: Path) -> None:
     assert job_status(job, tmp_path) == "error"  # No metrics.json -> not complete
     job.metrics_path(tmp_path).write_text("{}", encoding="utf-8")
     assert job_status(job, tmp_path) == "done"
+
+
+def test_parse_s3_uri() -> None:
+    assert parse_s3_uri("s3://bucket/some/prefix/") == "s3://bucket/some/prefix"
+    assert parse_s3_uri("s3://bucket") == "s3://bucket"
+    for bad in ("bucket/prefix", "s3://", "s3:///prefix", "https://bucket/prefix"):
+        with pytest.raises(ValueError):
+            parse_s3_uri(bad)
+
+
+def test_sync_run_to_s3_uploads_only_this_runs_files(tmp_path: Path) -> None:
+    import subprocess
+
+    job = make_job("GW_RTOS", *_SCN, seed=1001, beta=2.0)
+    other = make_job("GW_RTOS", *_SCN, seed=1001, beta=2.5)  # Shares the seed dir; prefix overlaps
+    sd = job.seed_dir(tmp_path)
+    sd.mkdir(parents=True)
+    for name in (f"{job.run_key}.metrics.json", f"{job.run_key}.record.json", "shared.rou.xml",
+                 f"{other.run_key}.metrics.json", f"{other.run_key}.tripinfo.xml"):
+        (sd / name).write_text("x", encoding="utf-8")
+    assert sorted(s3_run_files(job, tmp_path)) == sorted(
+        [f"{job.run_key}.metrics.json", f"{job.run_key}.record.json", "shared.rou.xml"]
+    )
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    assert sync_run_to_s3(job, tmp_path, "s3://bkt/r1/", run=fake_run) == ""
+    cmd = calls[0]
+    assert cmd[:5] == ["aws", "s3", "sync", str(sd), "s3://bkt/r1/testbed_a/vc_040_single_ev_ped_moderate/seed1001/"]
+    assert cmd[cmd.index("--exclude") + 1] == "*"
+    includes = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "--include"]
+    assert sorted(includes) == sorted(s3_run_files(job, tmp_path))
+    assert not any(other.run_key in inc for inc in includes)
+
+    def failing_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "AccessDenied")
+
+    assert "AccessDenied" in sync_run_to_s3(job, tmp_path, "s3://bkt/r1", run=failing_run)
+
+
+def test_run_batch_s3_sync_requires_aws_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.batch.runner as runner
+
+    monkeypatch.setattr(runner.shutil, "which", lambda _name: None)
+    with pytest.raises(RuntimeError, match="AWS CLI"):
+        run_batch([make_job("B1_FT", *_SCN, seed=1)], tmp_path, workers=1, s3_sync="s3://bkt/p",
+                  log=lambda _m: None)
+    with pytest.raises(ValueError):
+        run_batch([make_job("B1_FT", *_SCN, seed=1)], tmp_path, workers=1, s3_sync="not-s3",
+                  log=lambda _m: None)
 
 
 def test_stale_emission_sweep_only_touches_completed_runs(tmp_path: Path) -> None:

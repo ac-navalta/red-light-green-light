@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -18,6 +19,27 @@ from src.batch.runner import RunJob, job_status, read_record, run_batch
 
 DEFAULT_RUNS_ROOT = Path("results") / "m4" / "runs"
 DEFAULT_CALIBRATION = Path("results") / "m4" / "timing_calibration.json"
+
+
+def _s3_uri(value: str) -> str:
+    from src.batch.runner import parse_s3_uri
+
+    try:
+        return parse_s3_uri(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def add_s3_sync_argument(parser: argparse.ArgumentParser) -> None:
+    """Add the optional `--s3-sync s3://<bucket>/<prefix>` flag (off by default)."""
+    parser.add_argument(
+        "--s3-sync",
+        type=_s3_uri,
+        default=None,
+        metavar="s3://BUCKET/PREFIX",
+        help="Copy each finished run's files to S3 under <prefix>/<testbed>/<scenario>/seed<N>/ "
+             "with `aws s3 sync` (needs the AWS CLI and credentials). Off by default.",
+    )
 
 
 def dry_run_report(
