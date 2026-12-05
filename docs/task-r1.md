@@ -31,6 +31,11 @@
   - [ ] Pilot launched by the user on the 64-vCPU Spot instance
   - [ ] Full set launched; export `kpi_runs_long.csv` and note of runs with `veh_in_network_end > 0` per controller × testbed
 - [ ] P2 R2 ablation: controller `A3_NoR2`; override `enable_commit_retarget` (abbrev `r2`) → `results/r1/a3_nor2/`, `results/r1/baselines_nor2/`
+  - [x] `SafetyGuard(enable_commit_retarget=True)` (False commits the phase latched before the interrupt; clearance unchanged); counter `r2_retargets` in kernel_summary.json and exported as a KPI (absent from m5-complete runs, so no row there)
+  - [x] `A3_NoR2` registered (GW_RTOS + R2 off, beta* = 2.0, spillback gate on); kept out of the 8-controller M5 `CONTROLLER_NAMES`, so the M5 job list is unchanged
+  - [x] Override `enable_commit_retarget` (tag `r20` when off); `export_kpi_long.py --b1-root results/m4/runs` pairs T_settle with the archived B1_FT runs
+  - [x] Scripts (`--workers 60`, no S3; not launched here): `r1_a3_nor2_pilot.sh` (80), `r1_baselines_nor2_pilot.sh` (240), `r1_a3_nor2_full.sh` (1,080), `r1_r2_rate.sh [gw|baselines]` (180 / 720; archive never recorded R2 firings)
+  - [ ] Pilots, full set and R2-rate runs launched by the user; export + r2_retargets distribution (median, p95, max) per controller
 - [ ] P3 Max-pressure baseline: `B6_MaxPressure` in `src/controllers/b6_max_pressure.py`, registered in `CONTROLLER_REGISTRY`, routed through SafetyGuard, with tests → `results/r1/b6_mp/`
 - [ ] P4 Measured bound terms (n_p, Q, C_clr, L_isr) for Corollary 1
 - [ ] P5 Surrogate safety measures: override `ssm` (abbrev `ssm`, default false) → `results/r1/ssm/`
