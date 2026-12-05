@@ -71,6 +71,8 @@ R1_KPIS: tuple[KpiSpec, ...] = (
     KpiSpec("veh_in_network_end", ("statistic", "vehicles_running"), "count"),
     # Civilian trips departed at or after the 600 s warm-up that did not finish (write-unfinished)
     KpiSpec("veh_unfinished", ("tripinfo", "civ_unfinished_count"), "count"),
+    # R1 P2: times R2 commit-point retargeting fired (absent in m5-complete runs -> no row)
+    KpiSpec("r2_retargets", ("kernel_summary", "r2_retargets"), "count"),
 )
 
 ALL_KPIS: tuple[KpiSpec, ...] = PRIMARY_KPIS + SECONDARY_KPIS + R1_KPIS
@@ -124,8 +126,15 @@ def collect_kpi_rows(
     jobs: Iterable[RunJob],
     root: Path | str,
     b1_baseline_controller: str = "B1_FT",
+    b1_roots: Iterable[Path | str] = (),
 ) -> list[dict[str, Any]]:
-    """Long-format KPI rows for every completed job (status ok or flagged)."""
+    """Long-format KPI rows for every completed job (status ok or flagged).
+
+    The paired B1_FT baseline for T_settle is looked up in `root` first, then in each of
+    `b1_roots` (read only; e.g. the archived results/m4/runs for experiments whose own runs root
+    holds no B1_FT runs).
+    """
+    baseline_roots: tuple[Path | str, ...] = (root, *tuple(b1_roots))
     job_list = sorted(set(jobs))
     b1_cache: dict[RunJob, float | None] = {}
 
@@ -147,7 +156,11 @@ def collect_kpi_rows(
             **env,
         )
         if b1_job not in b1_cache:
-            side = _load_json(b1_job.cross_series_path(root))
+            side = None
+            for broot in baseline_roots:
+                side = _load_json(b1_job.cross_series_path(broot))
+                if side is not None:
+                    break
             b1_cache[b1_job] = None if side is None else float(side["cross_street_mean_queue_m"])
         return b1_cache[b1_job]
 

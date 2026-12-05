@@ -58,10 +58,10 @@ RQ1_KPIS = ("ev_time_loss_s", "ev_waiting_count")
 RQ3_KPIS = ("max_jam_m", "arterial_max_jam_m", "spillback_rate", "ev_tier_gap_wait_s", "ev_tier_gap_duration_s")
 
 
-def collect(jobs, root: Path, cache: Path, refresh: bool) -> pd.DataFrame:  # type: ignore[no-untyped-def]
+def collect(jobs, root: Path, cache: Path, refresh: bool, b1_roots=()) -> pd.DataFrame:  # type: ignore[no-untyped-def]
     if cache.exists() and not refresh:
         return pd.read_csv(cache)
-    rows = collect_kpi_rows(jobs, root)
+    rows = collect_kpi_rows(jobs, root, b1_roots=b1_roots)
     for job in jobs:  # teleports per run, from the run record
         rec = read_record(job, root) or {}
         if rec.get("status") in ("ok", "flagged"):

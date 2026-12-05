@@ -10,8 +10,10 @@ Job list: by default every completed-or-attempted run found under --runs-root, r
 recorded run key, otherwise the export stops. The optional --seeds / --scenarios / --controllers
 filters narrow that list.
 
-Note: `t_settle_paired_s` is paired against the B1_FT base run of the same (testbed, scenario, seed,
-step length) in the SAME --runs-root; it is missing for runs whose B1_FT baseline is not there.
+Note: `t_settle_paired_s` is paired against the B1_FT run of the same (testbed, scenario, seed) and
+environment overrides (step length, time_to_teleport), looked up in --runs-root first and then in
+each --b1-root (read only, e.g. `--b1-root results/m4/runs` for experiments whose runs root holds no
+B1_FT runs). It is missing for runs whose B1_FT baseline is in none of them.
 
 Typical use (Linux, repo root):
     source .venv/bin/activate
@@ -72,9 +74,9 @@ def filter_jobs(
     ]
 
 
-def export(root: Path, out: Path, jobs: list[RunJob]) -> int:
+def export(root: Path, out: Path, jobs: list[RunJob], b1_roots: list[Path] | None = None) -> int:
     """Write the long KPI CSV for `jobs` to `out`; return the number of rows."""
-    df = collect(jobs, root, out, refresh=True)  # collect() writes the CSV to its cache path
+    df = collect(jobs, root, out, refresh=True, b1_roots=tuple(b1_roots or ()))  # writes the CSV
     return len(df)
 
 
@@ -85,6 +87,8 @@ def main() -> int:
     p.add_argument("--seeds", nargs="+", default=None, metavar="SEED[-SEED]")
     p.add_argument("--scenarios", nargs="+", default=None)
     p.add_argument("--controllers", nargs="+", default=None)
+    p.add_argument("--b1-root", action="append", type=Path, default=[],
+                   help="Extra read-only runs root to find paired B1_FT baselines in (repeatable).")
     args = p.parse_args()
     if not args.runs_root.is_dir():
         print(f"ERROR: no runs root {args.runs_root}", file=sys.stderr)
@@ -99,7 +103,7 @@ def main() -> int:
     if not jobs:
         print("ERROR: no runs selected", file=sys.stderr)
         return 2
-    n_rows = export(args.runs_root, args.out, jobs)
+    n_rows = export(args.runs_root, args.out, jobs, args.b1_root)
     print(f"[export] {len(jobs)} runs ({len({j.run_key for j in jobs})} run keys) -> {n_rows} KPI rows -> {args.out}")
     return 0
 
