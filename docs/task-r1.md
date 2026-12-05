@@ -7,19 +7,21 @@
 - Never modify or delete anything under `results/m4/` or `results/m5/`. Every new batch writes to its own fresh `--runs-root` under `results/r1/<experiment>/runs`.
 - Every new behaviour is a new override key with an entry in `_OVERRIDE_ABBREV` (`src/batch/runner.py`), so its runs get a distinct `config_tag` and file name. Defaults must reproduce `m5-complete` bit-for-bit (guarded by a pytest).
 - Simulation batches run on an AWS EC2 Linux instance (c7a.16xlarge Spot, Python 3.13.7, SUMO 1.28.0). On Linux use `.venv/bin/python` and `.venv/bin/pytest` instead of the Windows paths in `CLAUDE.md`.
+- NO S3: never pass `--s3-sync` in any batch; results stay on the instance's EBS volume and hand-back files are copied off with scp.
 - BATCH RULE: Claude Code runs only quick checks (parity test, pytest, a 2-run smoke test of any new script). Every batch, pilots included, is written as `scripts/r1_<experiment>.sh`, started in detached tmux, and left to run. Claude Code does not monitor batches.
 - Statistics for the paper are computed outside the repo; R1 hands back `kpi_runs_long.csv` files in the format of `m5_kpi_runs.csv`.
 
-## Environment & parity (Prompt A)
-- [x] Linux venv with pinned versions; full pytest suite passes (statsmodels 0.15.0 kept by decision; sumo-data pinned to 1.28.0)
+## Environment & parity (Prompt A): DONE
+- **Outcome:** KPI parity PASS (all 504 KPI fields bit-identical to the Windows archive; strict FAIL only on 6 host-dependent fields); full pytest suite 113 passed, 0 failed. The archived `results/m4/runs` store is the reference for all R1 comparisons.
+- [x] Linux venv with pinned versions; full pytest suite passes, 113/113 (statsmodels 0.15.0 kept by decision; sumo-data pinned to 1.28.0)
 - [x] Release assets verified (`sha256sum -c SHA256SUMS.txt`) and extracted
 - [x] Parity test: 8 archived cells rerun into `results/r1/parity/runs`; `results/r1/env/parity_report.csv`; strict verdict **FAIL** (48 host-dependent fields: CPU timings, csv_path, emission file size); platform-excluded verdict PASS (940/940)
 - [x] Resumability confirmed (interrupt/restart test); `--s3-sync` added to `run_factorial.py` and `run_sensitivity.py`
-- [ ] If PARITY FAIL: `scripts/r1_m5_aws.sh` (full factorial, sensitivity sweeps, latency spot check) into `results/r1/m5_aws/` and `results/r1/m4_aws/`
+- [x] ~~If PARITY FAIL: `scripts/r1_m5_aws.sh` (Prompt R) into `results/r1/m5_aws/` and `results/r1/m4_aws/`~~ **Not needed** (Prompt R cancelled: KPI parity passed, so there is no `results/r1/m5_aws/`)
 
 ## Infrastructure (Prompt 0)
 - [x] `--seeds`, `--scenarios`, `--controllers`, repeatable `--override key=value` on `run_factorial.py` (CRN fields not overridable; real batches refuse results/m4, results/m5)
-- [x] Defaults-reproduce-m5 pytest (testbed_a, vc_082_single_ev_ped_moderate, seed 1001): `tests/test_r1_defaults.py`; reference `results/r1/m5_aws/runs`, falling back to `results/r1/parity/runs` until Prompt R runs
+- [x] Defaults-reproduce-m5 pytest (testbed_a, vc_082_single_ev_ped_moderate, seed 1001): `tests/test_r1_defaults.py`; reference is the archived cell in `results/m4/runs` (6 host-dependent fields excluded), falling back to `results/r1/parity/runs` only if the archive is not extracted
 - [x] `scripts/export_kpi_long.py --runs-root <root> --out <csv>` reusing `collect()` from `run_m5_analysis.py` (reproduces `m5_kpi_runs.csv` exactly from the archive)
 
 ## Reviewer-driven experiments

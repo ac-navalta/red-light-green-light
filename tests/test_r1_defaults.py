@@ -3,14 +3,16 @@
 Cell: testbed_a / vc_082_single_ev_ped_moderate / seed 1001, controllers GW_RTOS and B1_FT, full
 4,200 s horizon (a shorter horizon could not be compared with the reference run).
 
-Reference: Prompt A reported strict PARITY FAIL, so the reference is the AWS (Linux) run of this
-cell, not the archived Windows run. Preferred location is results/r1/m5_aws/runs (the full AWS
-factorial); until that exists the same cell from the Prompt A parity run (results/r1/parity/runs,
-same code, same host) is used. The test skips only if neither is present.
+Reference: the archived m5-complete run of this cell in results/m4/runs (read only). Prompt A's
+strict parity FAIL came only from host-dependent fields; all 504 KPI fields matched the Windows
+archive bit-for-bit, so the archive is the reference. Only if the archive is not extracted is the
+same cell from the Prompt A parity run (results/r1/parity/runs, same code on this host) used. The
+test skips only if neither is present.
 
-"Equal" means every leaf field of metrics.json is identical except the host-dependent fields in
-r1_parity.PLATFORM_DEPENDENT_FIELDS: wall-clock kernel CPU timings, the kernel CSV path (it
-contains the runs root), and the emission XML size in bytes (its header holds the run's paths).
+"Equal" means every leaf field of metrics.json is identical except the 6 host-dependent fields in
+r1_parity.PLATFORM_DEPENDENT_FIELDS: wall-clock kernel CPU timings (4), the kernel CSV path (it
+contains the runs root and the OS path separator), and the emission XML size in bytes (line
+endings and the run's paths in its header differ by OS).
 """
 
 from __future__ import annotations
@@ -40,8 +42,8 @@ from run_pilot import DEFAULT_LOCKED_PARAMS  # noqa: E402
 from src.batch.runner import run_batch  # noqa: E402
 
 REFERENCE_ROOTS: tuple[Path, ...] = (
-    REPO_ROOT / "results" / "r1" / "m5_aws" / "runs",
-    REPO_ROOT / "results" / "r1" / "parity" / "runs",
+    REPO_ROOT / "results" / "m4" / "runs",       # archived m5-complete run store (read only)
+    REPO_ROOT / "results" / "r1" / "parity" / "runs",  # fallback: archive not extracted
 )
 CELL = ("testbed_a", "vc_082_single_ev_ped_moderate", 1001)
 CONTROLLERS = ("GW_RTOS", "B1_FT")
@@ -63,7 +65,7 @@ def _reference_root() -> Path | None:
 def test_new_flags_at_defaults_reproduce_m5_complete(tmp_path: Path) -> None:
     ref_root = _reference_root()
     if ref_root is None:
-        pytest.skip(f"no AWS reference run for {CELL} in {[str(r) for r in REFERENCE_ROOTS]}")
+        pytest.skip(f"no reference run for {CELL} in {[str(r) for r in REFERENCE_ROOTS]}")
 
     testbed, scenario, seed = CELL
     _, beta = load_design(REPO_ROOT / DEFAULT_LOCKED_N, REPO_ROOT / DEFAULT_LOCKED_PARAMS)
@@ -82,8 +84,12 @@ def test_new_flags_at_defaults_reproduce_m5_complete(tmp_path: Path) -> None:
     recs = run_batch(jobs, root, workers=2, log=lambda _m: None)
     assert len(recs) == 2 and all(r["status"] in {"ok", "flagged"} for r in recs), [r.get("error") for r in recs]
 
-    # Paired CRN: the regenerated route file is byte-identical to the reference's
-    assert jobs[0].rou_path(root).read_bytes() == jobs[0].rou_path(ref_root).read_bytes()
+    # Paired CRN: the regenerated route file is identical to the reference's (the Windows archive
+    # stores it with CRLF line endings, so compare with line endings normalised)
+    def _lf(path: Path) -> bytes:
+        return path.read_bytes().replace(b"\r\n", b"\n")
+
+    assert _lf(jobs[0].rou_path(root)) == _lf(jobs[0].rou_path(ref_root))
 
     for job in jobs:
         fresh = json.loads(job.metrics_path(root).read_text(encoding="utf-8"))
