@@ -43,7 +43,8 @@ from src.controllers import CONTROLLER_NAMES  # noqa: E402
 from src.demand import EVProfile, PedestrianRegime, SaturationRegime  # noqa: E402
 
 TESTBEDS: tuple[str, ...] = ("testbed_a", "testbed_b")
-BETA_CONTROLLERS: frozenset[str] = frozenset({"GW_RTOS", "A2_NoSpillback"})
+# Controllers that run at the locked beta* (A3_NoR2 is GW_RTOS without R2, so it shares beta*)
+BETA_CONTROLLERS: frozenset[str] = frozenset({"GW_RTOS", "A2_NoSpillback", "A3_NoR2"})
 DEFAULT_LOCKED_PARAMS = Path("results") / "m4" / "locked_params.json"
 
 
@@ -81,14 +82,20 @@ def resolve_beta(args: argparse.Namespace) -> tuple[float | None, str]:
     return None, "unlocked"
 
 
-def build_jobs(testbeds: list[str], seeds: list[int], beta: float) -> list[RunJob]:
+def build_jobs(
+    testbeds: list[str],
+    seeds: list[int],
+    beta: float,
+    controllers: tuple[str, ...] | list[str] = CONTROLLER_NAMES,
+) -> list[RunJob]:
+    """Jobs for testbeds x 18 scenarios x seeds x controllers (default: the 8 M5 controllers)."""
     jobs: list[RunJob] = []
     for tb in testbeds:
         for sat in SaturationRegime:
             for evp in EVProfile:
                 for ped in PedestrianRegime:
                     for seed in seeds:
-                        for ctrl in CONTROLLER_NAMES:
+                        for ctrl in controllers:
                             extra = {"beta": beta} if ctrl in BETA_CONTROLLERS else {}
                             jobs.append(make_job(ctrl, tb, sat.value, evp.value, ped.value, seed, **extra))
     return jobs

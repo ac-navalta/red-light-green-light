@@ -52,6 +52,7 @@ from src.batch.cli_support import (  # noqa: E402
     add_s3_sync_argument,
     dry_run_report,
 )
+from src.controllers import ALL_CONTROLLER_NAMES  # noqa: E402
 from src.batch.runner import (  # noqa: E402
     RunJob,
     _default_run_config_values,
@@ -85,8 +86,20 @@ def load_design(locked_n_path: Path, locked_params_path: Path) -> tuple[list[int
     return seeds, beta
 
 
-def factorial_jobs(seeds: list[int], beta: float, testbeds: list[str] | None = None) -> list[RunJob]:
-    return build_jobs(list(testbeds or TESTBEDS), seeds, beta)
+def factorial_jobs(
+    seeds: list[int],
+    beta: float,
+    testbeds: list[str] | None = None,
+    controllers: list[str] | None = None,
+) -> list[RunJob]:
+    """M5 factorial jobs; `controllers` may also name registered R1 controllers (e.g. A3_NoR2)."""
+    if controllers is None:
+        return build_jobs(list(testbeds or TESTBEDS), seeds, beta)
+    unknown = sorted(set(controllers) - set(ALL_CONTROLLER_NAMES))
+    if unknown:
+        raise ValueError(f"unknown controller(s) {unknown}; known: {list(ALL_CONTROLLER_NAMES)}")
+    ordered = [c for c in ALL_CONTROLLER_NAMES if c in set(controllers)]
+    return build_jobs(list(testbeds or TESTBEDS), seeds, beta, ordered)
 
 
 # Fixed by the paired-CRN design; never overridable from this CLI
@@ -222,7 +235,7 @@ def main() -> int:
         if args.seeds is not None:
             seeds = parse_seeds(args.seeds)
         overrides = parse_overrides(args.override)
-        jobs = select_jobs(factorial_jobs(seeds, beta, args.testbeds), args.scenarios,
+        jobs = select_jobs(factorial_jobs(seeds, beta, args.testbeds, args.controllers), args.scenarios,
                            args.controllers, overrides)
     except (ValueError, argparse.ArgumentTypeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

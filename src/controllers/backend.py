@@ -49,6 +49,9 @@ class ControllerRunConfig:
     # R1 P1: SUMO --time-to-teleport [s]. 300 reproduces m5-complete; -1 disables teleporting so
     # gridlocked vehicles stay in the network.
     time_to_teleport: float = 300.0
+    # R1 P2: R2 commit-point retargeting inside the shared SafetyGuard. True reproduces
+    # m5-complete for every controller; False commits the phase latched before the interrupt.
+    enable_commit_retarget: bool = True
 
 
 @dataclass(frozen=True)

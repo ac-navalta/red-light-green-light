@@ -12,7 +12,9 @@ test skips only if neither is present.
 "Equal" means every leaf field of metrics.json is identical except the 6 host-dependent fields in
 r1_parity.PLATFORM_DEPENDENT_FIELDS: wall-clock kernel CPU timings (4), the kernel CSV path (it
 contains the runs root and the OS path separator), and the emission XML size in bytes (line
-endings and the run's paths in its header differ by OS).
+endings and the run's paths in its header differ by OS). New run-time telemetry that m5-complete
+did not record (ADDED_TELEMETRY_FIELDS) may appear only in the fresh run; every field the archive
+holds must still be identical.
 """
 
 from __future__ import annotations
@@ -50,7 +52,10 @@ CONTROLLERS = ("GW_RTOS", "B1_FT")
 
 # Every R1 override key, at its default value. Each reviewer prompt that adds a key adds it here
 # (e.g. "time_to_teleport=300", "enable_commit_retarget=true", "ssm=false").
-NEW_FLAG_DEFAULTS: tuple[str, ...] = ("time_to_teleport=300",)
+NEW_FLAG_DEFAULTS: tuple[str, ...] = ("time_to_teleport=300", "enable_commit_retarget=true")
+
+# Counters added in R1 that the archived runs never wrote (additive; they change no behaviour)
+ADDED_TELEMETRY_FIELDS: frozenset[str] = frozenset({"kernel_summary.r2_retargets"})
 
 
 def _reference_root() -> Path | None:
@@ -95,7 +100,12 @@ def test_new_flags_at_defaults_reproduce_m5_complete(tmp_path: Path) -> None:
         fresh = json.loads(job.metrics_path(root).read_text(encoding="utf-8"))
         ref = json.loads(job.metrics_path(ref_root).read_text(encoding="utf-8"))
         rows = compare_metrics(ref, fresh)
-        differing = [r for r in rows if not r["equal"] and r["field"] not in PLATFORM_DEPENDENT_FIELDS]
+        added = [r for r in rows if r["field"] in ADDED_TELEMETRY_FIELDS]
+        assert all(r["archived"] == "<missing>" and r["aws"] != "<missing>" for r in added), added
+        differing = [
+            r for r in rows
+            if not r["equal"] and r["field"] not in PLATFORM_DEPENDENT_FIELDS | ADDED_TELEMETRY_FIELDS
+        ]
         assert not differing, (
             f"{job.run_key} vs {ref_root}: "
             + "; ".join(f"{r['field']}: {r['archived']!r} != {r['aws']!r}" for r in differing[:10])

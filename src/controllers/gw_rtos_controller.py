@@ -1,4 +1,4 @@
-"""GreenWave-RTOS controller wrapper and ablations (GW_RTOS, A1_NoDebt, A2_NoSpillback)."""
+"""GreenWave-RTOS controller wrapper and ablations (GW_RTOS, A1_NoDebt, A2_NoSpillback, A3_NoR2)."""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ class GreenWaveRTOSController(BaseSignalController):
                 phase_to_routes=hw.active_phase_to_routes,
                 initial_phase_id=init_stage.phase_id,
                 config=self.kernel_config,
+                enable_commit_retarget=self.run_config.enable_commit_retarget,
             )
 
         self._pending_preflush_by_tls: dict[str, list[PreFlushRequest]] = {
@@ -166,6 +167,13 @@ class GreenWaveRTOSController(BaseSignalController):
         self._pending_preflush_by_tls = next_preflush_by_tls
         return decisions
 
+    def _r2_retargets_total(self) -> int:
+        """GW-family controllers commit phases through each kernel's own SafetyGuard; the runtime
+        guards are not stepped, so they are counted too only for completeness (always 0)."""
+        return super()._r2_retargets_total() + sum(
+            k.safety_guard.r2_retargets for k in getattr(self, "kernels", {}).values()
+        )
+
     def _collect_controller_summary(self) -> dict[str, object]:
         summary = super()._collect_controller_summary()
         summary["max_beta_times_debt"] = round(self._max_beta_times_debt, 6)
@@ -190,3 +198,18 @@ class A2NoSpillbackController(GreenWaveRTOSController):
     @classmethod
     def _normalize_run_config(cls, cfg: ControllerRunConfig) -> ControllerRunConfig:
         return dataclasses.replace(cfg, enable_spillback_gate=False)
+
+
+class A3NoR2Controller(GreenWaveRTOSController):
+    """Ablation A3: GreenWave-RTOS with R2 commit-point retargeting disabled in its SafetyGuards.
+
+    Everything else is GW_RTOS (beta* via the run config, spillback gate on); at the all-red
+    commit point the guard commits the phase latched before the interrupt. Clearance intervals
+    are unchanged.
+    """
+
+    controller_name: str = "A3_NoR2"
+
+    @classmethod
+    def _normalize_run_config(cls, cfg: ControllerRunConfig) -> ControllerRunConfig:
+        return dataclasses.replace(cfg, enable_commit_retarget=False)

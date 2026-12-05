@@ -635,6 +635,7 @@ class BaseSignalController(ABC):
                 initial_phase_id=init_stage.phase_id,
                 config=self.kernel_config,
                 initial_elapsed_green_s=0.0,
+                enable_commit_retarget=self.run_config.enable_commit_retarget,
             )
             init_state = hw.green_walk_states.get(
                 init_stage.phase_id, "G" * hw.num_links
@@ -1381,6 +1382,12 @@ class BaseSignalController(ABC):
         assert rt.safety_guard is not None
         return rt.safety_guard.guard_state
 
+    def _r2_retargets_total(self) -> int:
+        """Sum of R2 retargets over the per-junction runtime guards (baselines step these)."""
+        return sum(
+            rt.safety_guard.r2_retargets for rt in self.runtime.values() if rt.safety_guard is not None
+        )
+
     def _collect_controller_summary(self) -> dict[str, Any]:
         return {
             "controller": self.controller_name,
@@ -1390,6 +1397,8 @@ class BaseSignalController(ABC):
             "v2x_penetration": self.run_config.v2x_penetration,
             "step_length_s": self.run_config.step_length_s,
             "enable_spillback_gate": self.run_config.enable_spillback_gate,
+            # R1 P2: times R2 commit-point retargeting fired, over the guards this controller steps
+            "r2_retargets": self._r2_retargets_total(),
             "max_phase_starvation_s": max(
                 (rt.max_starvation_post_warmup_s for rt in self.runtime.values()),
                 default=0.0,

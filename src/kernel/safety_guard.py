@@ -63,8 +63,13 @@ class SafetyGuard:
         initial_phase_id: int = 0,
         config: KernelConfig | None = None,
         initial_elapsed_green_s: float = 0.0,
+        enable_commit_retarget: bool = True,
     ) -> None:
         self.config: KernelConfig = config or KernelConfig()
+        # R2 commit-point retargeting (see `step`). True reproduces m5-complete; False commits the
+        # phase latched when the clearance began. Clearance intervals are identical in both modes.
+        self.enable_commit_retarget: bool = bool(enable_commit_retarget)
+        self.r2_retargets: int = 0  # times R2 changed the committed phase in this run
         self.active_phase_id: int = int(initial_phase_id)
         self.latched_target_phase_id: int = int(initial_phase_id)
         self.guard_state: GuardState = (
@@ -243,8 +248,15 @@ class SafetyGuard:
         # is shortened (Y and AR are complete; the new green starts GREEN_PROTECTED with G_min),
         # and the abandoned target never displayed WALK, so no pedestrian clearance is cut short
         # (MUTCD 4D.27: transition into preemption without shortening change/clearance intervals).
-        if is_preemptive_isr and req_phase != self.latched_target_phase_id:
+        # With enable_commit_retarget=False the latched phase (requested before the interrupt)
+        # is committed unchanged.
+        if (
+            self.enable_commit_retarget
+            and is_preemptive_isr
+            and req_phase != self.latched_target_phase_id
+        ):
             self.latched_target_phase_id = req_phase
+            self.r2_retargets += 1
 
         self.active_phase_id = self.latched_target_phase_id
         self.elapsed_green_s = dt

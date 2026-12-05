@@ -15,6 +15,7 @@ from src.controllers.base import BaseSignalController, ceil_to_step
 from src.controllers.gw_rtos_controller import (
     A1NoDebtController,
     A2NoSpillbackController,
+    A3NoR2Controller,
     GreenWaveRTOSController,
 )
 from src.demand import (
@@ -34,9 +35,17 @@ CONTROLLER_REGISTRY: dict[str, type[BaseSignalController]] = {
     "GW_RTOS": GreenWaveRTOSController,
     "A1_NoDebt": A1NoDebtController,
     "A2_NoSpillback": A2NoSpillbackController,
+    # R1 additions: registered and runnable, but NOT part of the M5 factorial design
+    "A3_NoR2": A3NoR2Controller,
 }
 
-CONTROLLER_NAMES: tuple[str, ...] = tuple(CONTROLLER_REGISTRY.keys())
+# The 8 M5 factorial controllers (their order fixes the M5 job list); R1 controllers are separate
+CONTROLLER_NAMES: tuple[str, ...] = (
+    "B1_FT", "B2_ActEVP", "B3_FullEVP", "B4_Greedy18s", "B5_SDTLP", "GW_RTOS", "A1_NoDebt",
+    "A2_NoSpillback",
+)
+R1_CONTROLLER_NAMES: tuple[str, ...] = tuple(k for k in CONTROLLER_REGISTRY if k not in CONTROLLER_NAMES)
+ALL_CONTROLLER_NAMES: tuple[str, ...] = tuple(CONTROLLER_REGISTRY)
 
 
 def create_controller(
@@ -49,7 +58,7 @@ def create_controller(
     """Instantiate one of the 8 benchmarked controllers by canonical name."""
     if controller_name not in CONTROLLER_REGISTRY:
         raise ValueError(
-            f"Unknown controller '{controller_name}'. Valid options: {CONTROLLER_NAMES}"
+            f"Unknown controller '{controller_name}'. Valid options: {ALL_CONTROLLER_NAMES}"
         )
     cls = CONTROLLER_REGISTRY[controller_name]
     return cls(
@@ -143,8 +152,10 @@ __all__ = [
     "B4Greedy18sController",
     "B5SDTLPController",
     "BaseSignalController",
+    "ALL_CONTROLLER_NAMES",
     "CONTROLLER_NAMES",
     "CONTROLLER_REGISTRY",
+    "R1_CONTROLLER_NAMES",
     "ControllerRunConfig",
     "GreenWaveRTOSController",
     "SumoBackend",

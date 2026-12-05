@@ -141,6 +141,7 @@ class GreenWaveKernel:
         phase_to_routes: Mapping[int, Sequence[int]] | None = None,
         initial_phase_id: int = 0,
         config: KernelConfig | None = None,
+        enable_commit_retarget: bool = True,
     ) -> None:
         self.tls_id: str = str(tls_id)
         self.config: KernelConfig = config or KernelConfig()
@@ -165,6 +166,7 @@ class GreenWaveKernel:
         self.safety_guard = SafetyGuard(
             initial_phase_id=initial_phase_id,
             config=self.config,
+            enable_commit_retarget=enable_commit_retarget,
         )
         self.arbiter = MixedCriticalityArbiter()
         self.debt_ledger = DebtLedger(route_ids=self.route_ids, config=self.config)

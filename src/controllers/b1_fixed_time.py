@@ -178,6 +178,7 @@ class B1FixedTimeController(BaseSignalController):
                 initial_phase_id=chosen_stage.phase_id,
                 config=self.kernel_config,
                 initial_elapsed_green_s=init_elapsed_green,
+                enable_commit_retarget=self.run_config.enable_commit_retarget,
             )
             self.runtime[tls_id].last_green_state_emitted = hw.green_walk_states.get(
                 chosen_stage.phase_id, "G" * hw.num_links
