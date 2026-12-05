@@ -13,8 +13,11 @@ value is the whole list. "Equal" means the decoded JSON values are identical, wi
 
 Output:
 - `results/r1/env/parity_report.csv`: cell, field, archived value, AWS value, equal (yes/no)
-- one verdict line: `PARITY PASS` if every field is identical, otherwise `PARITY FAIL` with the
-  number of differing fields and the largest relative difference among numeric fields.
+- verdict line 1 (strict): `PARITY PASS` if every field is identical, otherwise `PARITY FAIL`
+  with the number of differing fields and the largest relative difference among numeric fields.
+- verdict line 2: the same test with the fields in `PLATFORM_DEPENDENT_FIELDS` left out: wall-clock
+  kernel CPU timings, the stored kernel CSV path, and the emission XML size in bytes. The exit
+  code follows the strict verdict.
 
 Typical use (Linux, repo root):
     source .venv/bin/activate
@@ -50,6 +53,18 @@ PARITY_SCENARIOS: tuple[str, ...] = ("vc_082_single_ev_ped_moderate", "vc_105_bu
 PARITY_CONTROLLERS: tuple[str, ...] = ("GW_RTOS", "B1_FT")
 PARITY_SEED: int = 1001
 MISSING = "<missing>"
+
+# Fields that record the host rather than the simulation, ignored by verdict line 2 only:
+# wall-clock decision timing, the platform-formatted kernel CSV path, and the emission XML byte
+# size (line endings and SUMO's header paths differ by OS; its parsed records are compared).
+PLATFORM_DEPENDENT_FIELDS: frozenset[str] = frozenset({
+    "kernel_summary.max_cpu_ms",
+    "kernel_summary.mean_cpu_ms",
+    "kernel_summary.p95_cpu_ms",
+    "kernel_summary.p99_cpu_ms",
+    "kernel_summary.csv_path",
+    "emission_file.file_size_bytes",
+})
 
 
 def parity_jobs(beta: float) -> list[RunJob]:
@@ -100,6 +115,23 @@ def relative_difference(a: Any, b: Any) -> float | None:
             return None
         return max((d for d in diffs if d is not None), default=0.0)
     return None
+
+
+def verdict(rows: list[dict[str, Any]], excluded: frozenset[str] = frozenset()) -> str:
+    """One-line verdict over `compare_metrics` rows, leaving out the fields in `excluded`."""
+    kept = [r for r in rows if r["field"] not in excluded]
+    differing = [r for r in kept if not r["equal"]]
+    scope = ""
+    if excluded:
+        scope = (f" (ignoring CPU-time, csv_path and emission file-size fields: "
+                 f"{len(rows) - len(kept)} of {len(rows)} excluded)")
+    if not differing:
+        return f"PARITY PASS{scope}: {len(kept)} of {len(kept)} fields identical"
+    numeric = [r["rel_diff"] for r in differing if r["rel_diff"] is not None]
+    n_text = len(differing) - len(numeric)
+    extra = f" ({n_text} non-numeric)" if n_text else ""
+    return (f"PARITY FAIL{scope}: {len(differing)} differing fields{extra}; "
+            f"largest relative difference {max(numeric, default=0.0):.6g}")
 
 
 def _render(value: Any) -> str:
@@ -178,9 +210,7 @@ def main() -> int:
         print(f"[fresh] {fresh_path} mtime {stamp}")
 
     report_rows: list[dict[str, str]] = []
-    n_diff = 0
-    max_rel = 0.0
-    non_numeric_diff = 0
+    all_rows: list[dict[str, Any]] = []
     diff_fields: dict[str, int] = {}
     for job in jobs:
         fresh_path = job.metrics_path(args.runs_root)
@@ -190,6 +220,7 @@ def main() -> int:
         archived = json.loads(job.metrics_path(args.archived_root).read_text(encoding="utf-8"))
         fresh = json.loads(fresh_path.read_text(encoding="utf-8"))
         for row in compare_metrics(archived, fresh):
+            all_rows.append(row)
             report_rows.append({
                 "cell": cell_name(job),
                 "field": row["field"],
@@ -198,12 +229,7 @@ def main() -> int:
                 "equal": "yes" if row["equal"] else "no",
             })
             if not row["equal"]:
-                n_diff += 1
                 diff_fields[row["field"]] = diff_fields.get(row["field"], 0) + 1
-                if row["rel_diff"] is None:
-                    non_numeric_diff += 1
-                else:
-                    max_rel = max(max_rel, row["rel_diff"])
 
     args.report.parent.mkdir(parents=True, exist_ok=True)
     with args.report.open("w", newline="", encoding="utf-8") as fh:
@@ -226,12 +252,10 @@ def main() -> int:
         print(f"[diff] {field}: differs in {count}/{len(jobs)} cells")
     print(f"[parity] {len(report_rows)} fields compared across {len(jobs)} cells -> {args.report}")
 
-    if n_diff == 0:
-        print("PARITY PASS")
-    else:
-        extra = f" ({non_numeric_diff} non-numeric)" if non_numeric_diff else ""
-        print(f"PARITY FAIL: {n_diff} differing fields{extra}; largest relative difference {max_rel:.6g}")
-    return 0 if n_diff == 0 else 1
+    strict = verdict(all_rows)
+    print(strict)
+    print(verdict(all_rows, PLATFORM_DEPENDENT_FIELDS))
+    return 0 if strict.startswith("PARITY PASS") else 1
 
 
 if __name__ == "__main__":

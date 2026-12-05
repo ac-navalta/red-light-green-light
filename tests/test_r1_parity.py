@@ -10,7 +10,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from r1_parity import compare_metrics, flatten, parity_jobs, relative_difference  # noqa: E402
+from r1_parity import (  # noqa: E402
+    PLATFORM_DEPENDENT_FIELDS,
+    compare_metrics,
+    flatten,
+    parity_jobs,
+    relative_difference,
+    verdict,
+)
 
 
 def test_parity_jobs_are_the_8_archived_cells_with_m5_run_keys() -> None:
@@ -45,3 +52,19 @@ def test_compare_metrics_is_exact_and_reports_missing_fields() -> None:
     assert not rows["only_archived"]["equal"] and not rows["only_aws"]["equal"]
     # int vs float with the same numeric value is still a difference in the JSON document
     assert not compare_metrics({"n": 1}, {"n": 1.0})[0]["equal"]
+
+
+def test_verdict_strict_and_platform_excluded() -> None:
+    archived = {"tripinfo": {"x": 1.0}, "kernel_summary": {"mean_cpu_ms": 2.0, "csv_path": "a\\b"},
+                "emission_file": {"file_size_bytes": 100}}
+    fresh = {"tripinfo": {"x": 1.0}, "kernel_summary": {"mean_cpu_ms": 1.0, "csv_path": "a/b"},
+             "emission_file": {"file_size_bytes": 99}}
+    rows = compare_metrics(archived, fresh)
+    assert verdict(rows) == "PARITY FAIL: 3 differing fields (1 non-numeric); largest relative difference 0.5"
+    assert verdict(rows, PLATFORM_DEPENDENT_FIELDS) == (
+        "PARITY PASS (ignoring CPU-time, csv_path and emission file-size fields: 3 of 4 excluded): "
+        "1 of 1 fields identical")
+    # A simulation field that differs still fails the second verdict
+    fresh["tripinfo"]["x"] = 1.5
+    assert verdict(compare_metrics(archived, fresh), PLATFORM_DEPENDENT_FIELDS).startswith(
+        "PARITY FAIL (ignoring")
