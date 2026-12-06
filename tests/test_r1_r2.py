@@ -65,8 +65,8 @@ def test_r2_default_is_on_and_no_count_without_isr() -> None:
 def test_a3_registered_outside_the_m5_design() -> None:
     assert CONTROLLER_NAMES == ("B1_FT", "B2_ActEVP", "B3_FullEVP", "B4_Greedy18s", "B5_SDTLP",
                                 "GW_RTOS", "A1_NoDebt", "A2_NoSpillback")
-    assert "A3_NoR2" in CONTROLLER_REGISTRY and R1_CONTROLLER_NAMES == ("A3_NoR2",)
-    assert set(ALL_CONTROLLER_NAMES) == set(CONTROLLER_NAMES) | {"A3_NoR2"}
+    assert "A3_NoR2" in CONTROLLER_REGISTRY and "A3_NoR2" in R1_CONTROLLER_NAMES
+    assert set(ALL_CONTROLLER_NAMES) == set(CONTROLLER_NAMES) | set(R1_CONTROLLER_NAMES)
     cfg = CONTROLLER_REGISTRY["A3_NoR2"]._normalize_run_config(ControllerRunConfig(beta=2.0))  # type: ignore[attr-defined]
     assert cfg.enable_commit_retarget is False and cfg.beta == 2.0 and cfg.enable_spillback_gate is True
     assert len(factorial_jobs(list(range(1001, 1031)), 2.0)) == 8640  # M5 job list unchanged

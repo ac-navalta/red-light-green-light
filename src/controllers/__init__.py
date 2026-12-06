@@ -10,6 +10,7 @@ from src.controllers.b2_actuated_evp import B2ActuatedEVPController
 from src.controllers.b3_full_evp import B3FullEVPController
 from src.controllers.b4_greedy_18s import B4Greedy18sController
 from src.controllers.b5_sdtlp import B5SDTLPController
+from src.controllers.b6_max_pressure import B6MaxPressureController
 from src.controllers.backend import ControllerRunConfig, SumoBackend
 from src.controllers.base import BaseSignalController, ceil_to_step
 from src.controllers.gw_rtos_controller import (
@@ -37,6 +38,7 @@ CONTROLLER_REGISTRY: dict[str, type[BaseSignalController]] = {
     "A2_NoSpillback": A2NoSpillbackController,
     # R1 additions: registered and runnable, but NOT part of the M5 factorial design
     "A3_NoR2": A3NoR2Controller,
+    "B6_MaxPressure": B6MaxPressureController,
 }
 
 # The 8 M5 factorial controllers (their order fixes the M5 job list); R1 controllers are separate

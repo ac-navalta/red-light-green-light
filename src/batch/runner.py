@@ -52,6 +52,7 @@ _OVERRIDE_ABBREV: dict[str, str] = {
     # R1 reviewer-driven behaviours (fields added to ControllerRunConfig by their own prompts)
     "time_to_teleport": "tt",
     "enable_commit_retarget": "r2",
+    "mp_slot_s": "tmp",
     "ssm": "ssm",
 }
 

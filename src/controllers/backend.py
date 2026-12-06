@@ -52,6 +52,9 @@ class ControllerRunConfig:
     # R1 P2: R2 commit-point retargeting inside the shared SafetyGuard. True reproduces
     # m5-complete for every controller; False commits the phase latched before the interrupt.
     enable_commit_retarget: bool = True
+    # R1 P3: B6_MaxPressure decision slot T_MP [s] (re-evaluation period once G_min holds).
+    # Read only by B6_MaxPressure; every other controller ignores it.
+    mp_slot_s: float = 10.0
 
 
 @dataclass(frozen=True)
