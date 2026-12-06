@@ -37,6 +37,8 @@ INK_2 = "#52514e"
 MUTED = "#898781"
 GRID = "#e1e0d9"
 AXIS = "#c3c2b7"
+R1_MP = "#8a5cd0"
+R1_A3 = "#a87b00"
 
 STYLE: dict[str, dict[str, object]] = {
     # GW_RTOS is drawn first and largest; smaller marks sit on top so coincident points stay visible.
@@ -49,9 +51,10 @@ STYLE: dict[str, dict[str, object]] = {
     "B3_FullEVP": {"color": MUTED, "marker": "v", "size": 60, "z": 4},
     "B4_Greedy18s": {"color": MUTED, "marker": "P", "size": 60, "z": 4},
     "B5_SDTLP": {"color": MUTED, "marker": "X", "size": 60, "z": 4},
-    "B6_MaxPressure": {"color": MUTED, "marker": "h", "size": 60, "z": 4},
-    "B7_DelayMP": {"color": MUTED, "marker": "*", "size": 80, "z": 4},
-    "A3_NoR2": {"color": MUTED, "marker": "d", "size": 55, "z": 4},
+    # R1 additions: the two max-pressure baselines share one colour (told apart by marker); A3 its own
+    "B6_MaxPressure": {"color": R1_MP, "marker": "h", "size": 60, "z": 5},
+    "B7_DelayMP": {"color": R1_MP, "marker": "*", "size": 80, "z": 5},
+    "A3_NoR2": {"color": R1_A3, "marker": "d", "size": 55, "z": 5},
 }
 TESTBED_LABEL = {"testbed_a": "Testbed A (4-intersection arterial)", "testbed_b": "Testbed B (Baguio CBD)"}
 VC_LABEL = {"vc_040": "V/C 0.40", "vc_082": "V/C 0.82", "vc_105": "V/C 1.05"}
