@@ -396,3 +396,155 @@ def test_traci_vs_libsumo_behavioral_parity(tmp_path: Path) -> None:
     with Path(res_tc["outputs"]["kernel_csv"]).open("r", encoding="utf-8") as fh:
         header = next(csv.reader(fh))
     assert tuple(header) == KERNEL_CSV_COLUMNS
+
+
+# ---------------------------------------------------------------------------------------------
+# R1 P3: B6_MaxPressure (Varaiya 2013)
+# ---------------------------------------------------------------------------------------------
+def _tel(route_id: int, queue: int, down_jam_mean: float = 0.0):  # type: ignore[no-untyped-def]
+    from src.kernel.schemas import ApproachTelemetry
+
+    return ApproachTelemetry.from_counts(
+        route_id=route_id, queued_vehicles=queue, downstream_vehicles=down_jam_mean
+    )
+
+
+def test_b6_pressure_phase_choice_and_ties() -> None:
+    from src.controllers.b6_max_pressure import (
+        movement_pressure,
+        phase_pressures,
+        select_max_pressure_phase,
+    )
+
+    assert movement_pressure(_tel(0, 8, 3.0)) == pytest.approx(5.0)  # w = R - C
+    assert movement_pressure(_tel(0, 2, 4.5)) == pytest.approx(-2.5)
+    assert movement_pressure(None) == 0.0
+    sat = {
+        0: {1: 1900.0, 2: 1140.0},  # protected 1 lane + permissive 1 lane
+        1: {3: 3800.0},             # protected 2 lanes
+        2: {4: 1900.0},
+    }
+    tel = {1: _tel(1, 6, 1.0), 2: _tel(2, 0, 3.0), 3: _tel(3, 3, 0.5), 4: _tel(4, 1, 5.0)}
+    w = phase_pressures(sat, tel)
+    # negative w_k is clipped to 0, so route 2 and the whole of phase 2 contribute nothing
+    assert w == pytest.approx({0: 1900.0 * 5.0, 1: 3800.0 * 2.5, 2: 0.0})
+    assert select_max_pressure_phase(w, fallback_phase_id=2) == 0  # 9500 == 9500 -> lowest id
+    assert select_max_pressure_phase({3: 1.0, 1: 2.0, 5: 2.0}, fallback_phase_id=3) == 1
+    assert select_max_pressure_phase({}, fallback_phase_id=4) == 4
+
+
+def test_b6_registered_saturation_flows_and_slot_parameter() -> None:
+    from src.batch.runner import _OVERRIDE_ABBREV, make_job
+    from src.controllers import CONTROLLER_REGISTRY, R1_CONTROLLER_NAMES
+    from src.controllers.b6_max_pressure import movement_saturation_flows
+    from src.demand.calibration import HCM7_SATURATION_FLOW_VPHPL, PERMISSIVE_GREEN_WEIGHT
+
+    assert "B6_MaxPressure" in CONTROLLER_REGISTRY and "B6_MaxPressure" in R1_CONTROLLER_NAMES
+    assert "B6_MaxPressure" not in CONTROLLER_NAMES  # M5 job list unchanged
+    assert ControllerRunConfig().mp_slot_s == 10.0 and _OVERRIDE_ABBREV["mp_slot_s"] == "tmp"
+    job = make_job("B6_MaxPressure", "testbed_a", "vc_082", "burst_3ev", "ped_los_e", 1011, mp_slot_s=5.0)
+    assert job.run_key == "B6_MaxPressure__tmp5"
+
+    sats = {HCM7_SATURATION_FLOW_VPHPL * k for k in (1, 2, 3, 4)}
+    sats |= {HCM7_SATURATION_FLOW_VPHPL * k * PERMISSIVE_GREEN_WEIGHT for k in (1, 2, 3, 4)}
+    for tb in ("testbed_a", "testbed_b"):
+        b6 = create_controller("B6_MaxPressure", tb, use_libsumo=True)
+        try:
+            assert b6.mp_slot_s == 10.0
+            saw_permissive = False
+            for tid in b6.all_tls_ids:
+                hw = b6.hardware[tid]
+                flows = movement_saturation_flows(hw)
+                assert set(flows) == set(hw.active_phase_to_routes)
+                for pid, per_route in flows.items():
+                    assert set(per_route) == set(hw.active_phase_to_routes[pid])
+                    for r_id, s_k in per_route.items():
+                        assert any(abs(s_k - s) < 1e-6 for s in sats), (tb, tid, pid, r_id, s_k)
+                        saw_permissive |= abs(s_k / HCM7_SATURATION_FLOW_VPHPL % 1.0) > 1e-9
+            if tb == "testbed_a":
+                assert saw_permissive  # right turns released as yielding 'g'
+        finally:
+            b6.backend.close()
+
+
+def test_b6_max_pressure_4200s_safety_and_preemption(tmp_path: Path) -> None:
+    """B6 runs the full horizon through SafetyGuard, preempts locally and never runs recovery."""
+    spec = ScenarioSpec(
+        testbed="testbed_a",
+        saturation=SaturationRegime.VC_082,
+        ev_profile=EVProfile.BURST_3EV,
+        ped_regime=PedestrianRegime.PED_LOS_E,
+        seed=42,
+        sim_horizon_s=4200.0,
+        warmup_s=600.0,
+        step_length_s=1.0,
+    )
+    rou = tmp_path / "b6.rou.xml"
+    generate_scenario_routes(spec, rou)
+    res = run_controller_scenario("B6_MaxPressure", spec, tmp_path / "B6", rou_file=rou, use_libsumo=True)
+    aud = audit_simulation_run(res["outputs"], allow_teleports=True)
+    met = extract_run_metrics("B6_MaxPressure", "testbed_a", 42, res["outputs"], res["kernel_summary"])
+    assert aud.passed, aud.errors
+    assert aud.collisions == 0 and aud.safety_violations == 0 and aud.all_yellow_allred_ok is True
+    assert aud.mean_cpu_ms < 10.0
+    assert met.tripinfo.ev_count_total == 3
+    modes = met.kernel_summary["mode_counts"]
+    assert modes.get("MAX_PRESSURE", 0) > 0 and modes.get("EV_PREEMPT_ISR", 0) > 0
+    assert modes.get("SMOOTH_RECOVERY", 0) == 0 and modes.get("DEBT_RECOVERY", 0) == 0
+
+
+def test_b7_delay_pressure_uses_waiting_time() -> None:
+    from src.controllers import CONTROLLER_REGISTRY
+    from src.controllers.b6_max_pressure import B6MaxPressureController
+    from src.controllers.b7_delay_max_pressure import B7DelayMaxPressureController
+    from src.controllers.backend import VehicleSnapshot
+
+    assert CONTROLLER_REGISTRY["B7_DelayMP"] is B7DelayMaxPressureController
+    assert issubclass(B7DelayMaxPressureController, B6MaxPressureController)
+    b7 = create_controller("B7_DelayMP", "testbed_a", use_libsumo=True)
+    try:
+        tid = b7.all_tls_ids[0]
+        hw = b7.hardware[tid]
+        r_id = next(r for r in hw.route_ids if r not in hw.crossing_route_ids)
+        lane = hw.meta.route_to_lanes[r_id][0]
+
+        def snap(vid: str, speed: float) -> VehicleSnapshot:
+            return VehicleSnapshot(vid, "passenger", lane.rsplit("_", 1)[0], lane, 10.0, speed)
+
+        b7._update_waiting_times({"a": snap("a", 0.0), "b": snap("b", 0.05)}, 1.0)
+        b7._update_waiting_times({"a": snap("a", 0.0), "b": snap("b", 0.05)}, 1.0)
+        b7._update_waiting_times({"a": snap("a", 0.0), "b": snap("b", 2.0)}, 1.0)  # b moves: reset
+        assert b7._veh_wait_s == {"a": 3.0}
+        tel = {r_id: _tel(r_id, 2, 1.5)}
+        out = b7._pressure_telemetry(tid, tel)
+        assert out[r_id].reward_r == pytest.approx(3.0)  # summed waiting time replaces the count
+        assert out[r_id].cost_c == pytest.approx(1.5)     # C_k unchanged
+    finally:
+        b7.backend.close()
+
+
+def test_b7_delay_mp_4200s_safety(tmp_path: Path) -> None:
+    spec = ScenarioSpec(
+        testbed="testbed_b",
+        saturation=SaturationRegime.VC_082,
+        ev_profile=EVProfile.CONFLICT_MULTIEV,
+        ped_regime=PedestrianRegime.PED_LOS_E,
+        seed=42,
+        sim_horizon_s=4200.0,
+        warmup_s=600.0,
+        step_length_s=1.0,
+    )
+    rou = tmp_path / "b7.rou.xml"
+    generate_scenario_routes(spec, rou)
+    res = run_controller_scenario("B7_DelayMP", spec, tmp_path / "B7", rou_file=rou, use_libsumo=True)
+    aud = audit_simulation_run(res["outputs"], allow_teleports=True)
+    met = extract_run_metrics("B7_DelayMP", "testbed_b", 42, res["outputs"], res["kernel_summary"])
+    # SUMO vehicle-pedestrian collisions at cluster_311740566_311740594 occur under every controller
+    # in the m4 archive (B1_FT included) and are flagged per run by the batch audit, so only the
+    # SafetyGuard invariants are asserted here.
+    assert all("collision" in e.lower() for e in aud.errors), aud.errors
+    assert aud.safety_violations == 0 and aud.all_yellow_allred_ok is True
+    assert aud.mean_cpu_ms < 10.0
+    modes = met.kernel_summary["mode_counts"]
+    assert modes.get("DELAY_MAX_PRESSURE", 0) > 0 and modes.get("EV_PREEMPT_ISR", 0) > 0
+    assert modes.get("SMOOTH_RECOVERY", 0) == 0
