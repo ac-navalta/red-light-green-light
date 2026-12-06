@@ -54,6 +54,7 @@ _OVERRIDE_ABBREV: dict[str, str] = {
     "enable_commit_retarget": "r2",
     "mp_slot_s": "tmp",
     "ssm": "ssm",
+    "kernel_trace": "ktr",
 }
 
 # Per-run files (`<run_key>.<suffix>`) mirrored by the optional S3 sync
@@ -69,6 +70,7 @@ RUN_FILE_SUFFIXES: tuple[str, ...] = (
     "personinfo.xml",
     "queue.xml",
     "kernel.csv",
+    "kernel_trace.csv.gz",
 )
 
 # Verbose raw outputs that `prune_raw_after_metrics` may delete after metrics extraction
@@ -477,6 +479,8 @@ def execute_run(
             and Path(outputs["kernel_summary"]).exists()
         ):
             for key in _PRUNABLE_OUTPUT_KEYS:
+                if key == "kernel_csv" and cfg.kernel_trace:
+                    continue  # R1 P4: traced runs keep their per-step kernel CSV
                 Path(outputs[key]).unlink(missing_ok=True)
             record["pruned_raw"] = True
     except BaseException as exc:  # noqa: BLE001 - record any failure, never fabricate results

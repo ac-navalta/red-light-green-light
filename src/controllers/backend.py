@@ -55,6 +55,11 @@ class ControllerRunConfig:
     # R1 P3: B6_MaxPressure decision slot T_MP [s] (re-evaluation period once G_min holds).
     # Read only by B6_MaxPressure; every other controller ignores it.
     mp_slot_s: float = 10.0
+    # R1 P4: write a per-step, per-movement kernel trace (`<run_key>.kernel_trace.csv.gz`: q_k,
+    # C_k, R_k, D_k, guard state, greedy-decision flag) for the measured Theorem 1 bound terms.
+    # Logging only (no effect on any decision); read only by the GW-family controllers. Traced
+    # runs also keep their kernel CSV under --prune-raw-after-metrics.
+    kernel_trace: bool = False
 
 
 @dataclass(frozen=True)

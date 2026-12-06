@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import csv
 import dataclasses
+import gzip
+from collections.abc import Sequence
+from pathlib import Path
+from typing import IO, Any
 
 from src.controllers.backend import ControllerRunConfig, EVSnapshot, VehicleSnapshot
 from src.controllers.base import BaseSignalController, JunctionTickDecision
 from src.kernel.scheduler import GreenWaveKernel
+from src.telemetry.kernel_logger import KernelTelemetryLogger
 from src.kernel.schemas import (
     ApproachingEV,
     ApproachTelemetry,
@@ -14,6 +20,40 @@ from src.kernel.schemas import (
     KernelConfig,
     PreFlushRequest,
 )
+
+# R1 P4 kernel trace: one row per step per junction; per-movement fields are ';'-joined in the
+# order of `route_ids`. D is the debt register at the START of the tick (the value the greedy
+# selection used); C/R/q are the kernel's own telemetry for the tick (after the scramble override).
+KERNEL_TRACE_COLUMNS: tuple[str, ...] = (
+    "sim_time",
+    "tls_id",
+    "mode",
+    "indication",
+    "guard_state",
+    "phase_id",
+    "requested_phase_id",
+    "greedy_decision",
+    "r2_retarget",
+    "req_yellow_s",
+    "req_allred_s",
+    "route_ids",
+    "served",
+    "q",
+    "C",
+    "R",
+    "D",
+)
+
+
+def kernel_trace_path(kernel_csv_path: Path | str) -> Path:
+    """`<run_key>.kernel.csv` -> `<run_key>.kernel_trace.csv.gz` (same directory)."""
+    p = Path(kernel_csv_path)
+    name = p.name[: -len(".kernel.csv")] if p.name.endswith(".kernel.csv") else p.stem
+    return p.with_name(f"{name}.kernel_trace.csv.gz")
+
+
+def _fmt_num(x: float) -> str:
+    return f"{x:.4f}".rstrip("0").rstrip(".") if x != int(x) else str(int(x))
 
 
 class GreenWaveRTOSController(BaseSignalController):
@@ -57,10 +97,75 @@ class GreenWaveRTOSController(BaseSignalController):
             tid: [] for tid in self.all_tls_ids
         }
         self._max_beta_times_debt: float = 0.0
+        self._trace_file: IO[str] | None = None
+        self._trace_writer: Any = None
 
     @classmethod
     def _normalize_run_config(cls, cfg: ControllerRunConfig) -> ControllerRunConfig:
         return cfg
+
+    def run(
+        self,
+        cmd: Sequence[str],
+        kernel_logger: KernelTelemetryLogger | None = None,
+    ) -> dict[str, Any]:
+        """Run the simulation; with `kernel_trace` on, also write the per-movement trace."""
+        if self.run_config.kernel_trace and kernel_logger is not None:
+            path = kernel_trace_path(kernel_logger.csv_path)
+            self._trace_file = gzip.open(path, "wt", newline="", encoding="utf-8", compresslevel=6)
+            self._trace_writer = csv.writer(self._trace_file)
+            self._trace_writer.writerow(list(KERNEL_TRACE_COLUMNS))
+        try:
+            return super().run(cmd, kernel_logger=kernel_logger)
+        finally:
+            if self._trace_file is not None:
+                self._trace_file.close()
+                self._trace_file = None
+                self._trace_writer = None
+
+    def _write_trace_row(
+        self,
+        sim_time: float,
+        kernel: GreenWaveKernel,
+        k_out: Any,
+        telemetry: dict[int, ApproachTelemetry],
+        debt_before: dict[int, float],
+        r2_fired: bool,
+    ) -> None:
+        guard = kernel.safety_guard
+        rids = kernel.route_ids
+        served = (
+            set(kernel.phase_to_routes.get(k_out.phase_id, ()))
+            if k_out.indication.value == "GREEN"
+            else set()
+        )
+        q, c, r = [], [], []
+        for rid in rids:
+            tel = telemetry.get(rid)
+            q.append(str(int(tel.queued_vehicles)) if tel is not None else "")
+            c.append(_fmt_num(float(tel.cost_c)) if tel is not None else "")
+            r.append(_fmt_num(float(tel.reward_r)) if tel is not None else "")
+        self._trace_writer.writerow(
+            [
+                f"{sim_time:.2f}",
+                kernel.tls_id,
+                k_out.mode.value,
+                k_out.indication.value,
+                guard.guard_state.value,
+                int(k_out.phase_id),
+                int(k_out.requested_phase_id),
+                "1" if kernel.last_step_greedy_decision else "0",
+                "1" if r2_fired else "0",
+                f"{guard.required_yellow_s:.3f}",
+                f"{guard.required_all_red_s:.3f}",
+                ";".join(str(x) for x in rids),
+                ";".join("1" if x in served else "0" for x in rids),
+                ";".join(q),
+                ";".join(c),
+                ";".join(r),
+                ";".join(_fmt_num(debt_before.get(x, 0.0)) for x in rids),
+            ]
+        )
 
     def get_active_phase_id(self, tls_id: str) -> int:
         return self.kernels[tls_id].safety_guard.active_phase_id
@@ -116,6 +221,10 @@ class GreenWaveRTOSController(BaseSignalController):
                         )
                 tel_for_kernel = tel_copy
 
+            tracing = self._trace_writer is not None
+            if tracing:
+                debt_before = kernel.debt_ledger.registers
+                r2_before = kernel.safety_guard.r2_retargets
             k_out = kernel.step(
                 sim_time=sim_time,
                 dt=dt,
@@ -125,6 +234,15 @@ class GreenWaveRTOSController(BaseSignalController):
                 ped_clearance_active=ped_clearance_by_tls.get(tls_id, False),
                 intersection_width_m=hw.meta.intersection_width_m,
             )
+            if tracing:
+                self._write_trace_row(
+                    sim_time,
+                    kernel,
+                    k_out,
+                    tel_for_kernel,
+                    debt_before,
+                    kernel.safety_guard.r2_retargets != r2_before,
+                )
 
             beta_d = self.kernel_config.beta * k_out.d_k_max
             if beta_d > self._max_beta_times_debt:

@@ -184,6 +184,8 @@ class GreenWaveKernel:
         # (including Tier-2 successors preempted by a Tier-1 winner) until it clears the
         # stop line (d < 0) or is no longer reported for this junction.
         self._latched_irq_ev_ids: set[str] = set()
+        # R1 P4 trace: True when this tick ran a greedy (non-ISR) phase selection.
+        self.last_step_greedy_decision: bool = False
 
     @property
     def latched_irq_ev_ids(self) -> frozenset[str]:
@@ -259,6 +261,7 @@ class GreenWaveKernel:
         # 4. Macro-Mode Policy Selection (M_sched)
         is_preemptive_isr = False
         active_ev_id: str | None = None
+        self.last_step_greedy_decision = False
 
         if arb_decision.winner_irq is not None:
             # Local EV Preemption ISR takes top priority
@@ -333,6 +336,7 @@ class GreenWaveKernel:
                         fallback_phase_id=active_phase_before,
                     )
                     self.epoch_elapsed_s = 0.0
+                    self.last_step_greedy_decision = True
                 else:
                     selected_routes = self.phase_to_routes.get(
                         self.current_greedy_phase_id, ()
