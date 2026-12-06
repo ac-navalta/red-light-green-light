@@ -73,6 +73,15 @@ R1_KPIS: tuple[KpiSpec, ...] = (
     KpiSpec("veh_unfinished", ("tripinfo", "civ_unfinished_count"), "count"),
     # R1 P2: times R2 commit-point retargeting fired (absent in m5-complete runs -> no row)
     KpiSpec("r2_retargets", ("kernel_summary", "r2_retargets"), "count"),
+    # R1 P5: surrogate safety measures (metrics.json["ssm"], written only with --override ssm=true,
+    # so m5-complete and other runs have no row). See src/telemetry/ssm.py for definitions.
+    KpiSpec("ssm_ttc_conflicts", ("ssm", "ttc_conflicts"), "count"),
+    KpiSpec("ssm_pet_conflicts", ("ssm", "pet_conflicts"), "count"),
+    KpiSpec("ssm_drac_max", ("ssm", "drac_max"), "m/s^2"),
+    KpiSpec("ped_pet_conflicts", ("ssm", "ped_pet_conflicts"), "count"),
+    KpiSpec("ped_pet_overlaps", ("ssm", "ped_pet_overlaps"), "count"),
+    KpiSpec("ped_pet_events", ("ssm", "ped_pet_events"), "count"),
+    KpiSpec("ped_pet_min_s", ("ssm", "ped_pet_min_s"), "s"),
 )
 
 ALL_KPIS: tuple[KpiSpec, ...] = PRIMARY_KPIS + SECONDARY_KPIS + R1_KPIS
@@ -80,7 +89,10 @@ ALL_KPIS: tuple[KpiSpec, ...] = PRIMARY_KPIS + SECONDARY_KPIS + R1_KPIS
 # Overrides that change the simulated world rather than the controller. The paired B1_FT baseline
 # for T_settle must share them (e.g. a teleport-disabled run is paired with a teleport-disabled
 # B1_FT run). Defaults are dropped by make_job, so m5 pairing is unchanged.
-ENVIRONMENT_OVERRIDES: tuple[str, ...] = ("step_length_s", "time_to_teleport")
+# `ssm` (R1 P5) is measurement only (the smoke runs reproduce the archived non-SSM metrics
+# bit-for-bit), but pairing on it keeps an SSM run store self-contained: <ctrl>__ssm1 pairs with
+# B1_FT__ssm1 in the same runs root.
+ENVIRONMENT_OVERRIDES: tuple[str, ...] = ("step_length_s", "time_to_teleport", "ssm")
 KPI_BY_NAME: dict[str, KpiSpec] = {k.name: k for k in ALL_KPIS}
 
 

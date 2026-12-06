@@ -54,6 +54,8 @@ _OVERRIDE_ABBREV: dict[str, str] = {
     "enable_commit_retarget": "r2",
     "mp_slot_s": "tmp",
     "ssm": "ssm",
+    "ssm_ttc_threshold_s": "sttc",
+    "ssm_pet_threshold_s": "spet",
     "kernel_trace": "ktr",
 }
 
@@ -339,6 +341,61 @@ def _replace_additional_file(cmd: Sequence[str], new_add: Path) -> list[str]:
     return out
 
 
+def _add_ssm_outputs(
+    cmd: Sequence[str],
+    outputs: dict[str, Path],
+    seed_dir: Path,
+    prefix: str,
+    cfg: Any,
+    net_file: Path,
+) -> tuple[list[str], dict[str, Path]]:
+    """R1 P5: SSM device on every vehicle + crossing-filtered FCD (see src.telemetry.ssm)."""
+    from src.telemetry.ssm import (
+        crosswalk_conflict_zones,
+        fcd_sumo_args,
+        ssm_sumo_args,
+        write_fcd_filter_additional,
+    )
+
+    out = dict(outputs)
+    out["ssm"] = seed_dir / f"{prefix}.ssm.xml"
+    out["fcd"] = seed_dir / f"{prefix}.fcd.xml"
+    out["fcd_filter_add"] = seed_dir / f"{prefix}.fcd_filter.add.xml"
+    frames, _ = crosswalk_conflict_zones(str(Path(net_file).resolve()))
+    shape_ids = write_fcd_filter_additional(frames, out["fcd_filter_add"])
+    new_cmd = list(cmd)
+    idx = new_cmd.index("--additional-files")
+    new_cmd[idx + 1] = f"{new_cmd[idx + 1]},{out['fcd_filter_add']}"
+    new_cmd += ssm_sumo_args(out["ssm"], cfg.ssm_ttc_threshold_s, cfg.ssm_pet_threshold_s)
+    new_cmd += fcd_sumo_args(out["fcd"], shape_ids)
+    return new_cmd, out
+
+
+def _append_ssm_metrics(
+    job: RunJob, root: str, outputs: dict[str, Path], cfg: Any, net_file: Path, rou: Path
+) -> None:
+    """Parse SSM + FCD into metrics.json["ssm"], then delete the raw SSM/FCD files."""
+    from src.telemetry.ssm import compute_ped_pet, parse_ssm_output
+
+    ssm = parse_ssm_output(outputs["ssm"], job.warmup_s, job.sim_horizon_s,
+                           cfg.ssm_ttc_threshold_s, cfg.ssm_pet_threshold_s)
+    ped = compute_ped_pet(outputs["fcd"], net_file, rou, job.warmup_s, job.sim_horizon_s,
+                          cfg.ssm_pet_threshold_s, step_s=cfg.step_length_s)
+    section = {
+        "ttc_threshold_s": cfg.ssm_ttc_threshold_s,
+        "pet_threshold_s": cfg.ssm_pet_threshold_s,
+        **ssm,
+        **ped,
+        "person_foes_native": ssm["person_foe_records"] > 0,
+    }
+    path = job.metrics_path(root)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["ssm"] = section
+    _write_json_atomic(path, payload)
+    for key in ("ssm", "fcd", "fcd_filter_add"):
+        Path(outputs[key]).unlink(missing_ok=True)
+
+
 def execute_run(
     job: RunJob,
     root: str,
@@ -401,6 +458,8 @@ def execute_run(
             paths.e2_file, seed_dir / f"{prefix}.e2.add.xml", e2_out
         )
         cmd = _replace_additional_file(cmd, private_add)
+        if cfg.ssm:
+            cmd, outputs = _add_ssm_outputs(cmd, outputs, seed_dir, prefix, cfg, paths.net_file)
         outputs["kernel_csv"] = seed_dir / f"{prefix}.kernel.csv"
         outputs["kernel_summary"] = seed_dir / f"{prefix}.kernel_summary.json"
         outputs["rou_file"] = rou
@@ -430,6 +489,8 @@ def execute_run(
             cleanup_emission_xml=True,
         )
         metrics.save_json(job.metrics_path(root))
+        if cfg.ssm:
+            _append_ssm_metrics(job, root, outputs, cfg, paths.net_file, rou)
 
         # Compact cross-street queue series so paired T_settle (vs. B1_FT baseline) can be
         # recomputed after the verbose queue.xml has been pruned.

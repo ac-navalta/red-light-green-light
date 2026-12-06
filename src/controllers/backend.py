@@ -60,6 +60,12 @@ class ControllerRunConfig:
     # Logging only (no effect on any decision); read only by the GW-family controllers. Traced
     # runs also keep their kernel CSV under --prune-raw-after-metrics.
     kernel_trace: bool = False
+    # R1 P5: surrogate safety measures. True attaches SUMO's SSM device to every vehicle (TTC, DRAC,
+    # PET) and writes crossing-filtered FCD for vehicle-pedestrian PET; both are parsed into the
+    # `ssm` section of metrics.json and then deleted. Measurement only (no effect on any decision).
+    ssm: bool = False
+    ssm_ttc_threshold_s: float = 1.5  # minTTC below this is a TTC conflict
+    ssm_pet_threshold_s: float = 1.5  # PET below this is a PET conflict (SSM device and crosswalks)
 
 
 @dataclass(frozen=True)
