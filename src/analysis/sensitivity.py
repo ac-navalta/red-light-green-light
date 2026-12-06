@@ -254,6 +254,8 @@ def plot_factor(
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    from src.analysis.paper_style import display, save_pdf
+
     rows = [r for r in pooled if r["factor"] == factor]
     if not rows:
         return []
@@ -264,7 +266,7 @@ def plot_factor(
     colour = {e: _SERIES[i % len(_SERIES)] for i, e in enumerate(entities)}
     marker = {e: _MARKERS[i % len(_MARKERS)] for i, e in enumerate(entities)}
 
-    fig, axes = plt.subplots(2, 3, figsize=(13.5, 7.6), facecolor=_SURFACE)
+    fig, axes = plt.subplots(2, 3, figsize=(7.16, 4.9), facecolor=_SURFACE)  # IEEE text width
     for ax, kpi in zip(axes.ravel(), PLOT_KPIS):
         ax.set_facecolor(_SURFACE)
         for v in variants:
@@ -275,19 +277,24 @@ def plot_factor(
             x, y, ci = (np.asarray(t, dtype=float) for t in zip(*pts))
             e = entity_of(v)
             dashed = factor == "tau" and "dt=0.5" in v
-            ax.errorbar(x, y, yerr=np.nan_to_num(ci), color=colour[e], marker=marker[e], markersize=6,
-                        linewidth=2, linestyle="--" if dashed else "-", capsize=3, elinewidth=1,
-                        markerfacecolor=_SURFACE if dashed else colour[e], label=v)
+            # Step length has only two discrete levels: points with CI bars, no connecting line
+            style = "none" if factor == "step" else ("--" if dashed else "-")
+            ax.errorbar(x, y, yerr=np.nan_to_num(ci), color=colour[e], marker=marker[e], markersize=4,
+                        linewidth=1.2, linestyle=style, capsize=2, elinewidth=0.8,
+                        markerfacecolor=_SURFACE if dashed else colour[e], label=display(v))
         ref = [r for r in rows if math.isnan(float(r["level"])) and r["kpi"] == kpi]
         for r in ref:
-            ax.axhline(r["mean"], color=_MUTED, linewidth=1.5, linestyle=":", label=r["variant"])
+            ax.axhline(r["mean"], color=_MUTED, linewidth=1.2, linestyle=":", label=display(r["variant"]))
         if factor == "beta":
             ax.set_xscale("log", base=2)
             ax.axvspan(0.5, 2.0, color=_GRID, alpha=0.6, linewidth=0, label="admissible β range")
             if beta_selected is not None:
                 ax.axvline(beta_selected, color=_INK2, linewidth=1, linestyle="--", label=f"locked β* = {beta_selected:g}")
-        ax.set_title(_KPI_LABEL.get(kpi, kpi), color=_INK, fontsize=10, loc="left")
-        ax.set_xlabel(_FACTOR_X[factor], color=_INK2, fontsize=9)
+        ax.set_title(_KPI_LABEL.get(kpi, kpi), color=_INK, fontsize=8.5, loc="left")
+        if factor == "step":
+            ax.set_xticks(sorted({float(r["level"]) for r in rows if not math.isnan(float(r["level"]))}))
+            ax.set_xlim(0.25, 1.25)
+        ax.set_xlabel(_FACTOR_X[factor], color=_INK2, fontsize=8)
         ax.grid(True, color=_GRID, linewidth=0.6)
         ax.tick_params(colors=_INK2, labelsize=8)
         for spine in ax.spines.values():
@@ -296,14 +303,14 @@ def plot_factor(
         ax.spines["right"].set_visible(False)
     handles, labels = axes.ravel()[0].get_legend_handles_labels()
     if len(handles) >= 2:
-        fig.legend(handles, labels, loc="lower center", ncol=min(5, len(handles)), frameon=False,
-                   fontsize=9, labelcolor=_INK2)
-    fig.suptitle(f"GW_RTOS sensitivity: {factor} (mean ± 95% CI across paired seeds; 8 stress scenarios)",
-                 color=_INK, fontsize=12, x=0.01, ha="left")
-    fig.tight_layout(rect=(0, 0.06, 1, 0.96))
+        fig.legend(handles, labels, loc="lower center", ncol=min(3, len(handles)), frameon=False,
+                   fontsize=8, labelcolor=_INK2)
+    # No figure title: the caption carries it (mean +- 95% CI across paired seeds; 8 stress scenarios)
+    fig.tight_layout(rect=(0, 0.11 if len(handles) >= 2 else 0, 1, 1), w_pad=0.6, h_pad=0.8)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = [out_dir / f"sensitivity_{factor}.png", out_dir / f"sensitivity_{factor}.svg"]
     fig.savefig(paths[0], dpi=200, facecolor=_SURFACE)
     fig.savefig(paths[1], facecolor=_SURFACE)
+    paths.append(save_pdf(fig, out_dir / f"sensitivity_{factor}.pdf"))
     plt.close(fig)
     return paths
