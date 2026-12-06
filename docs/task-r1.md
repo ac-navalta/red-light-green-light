@@ -38,9 +38,9 @@
   - [ ] Pilots, full set and R2-rate runs launched by the user; export + r2_retargets distribution (median, p95, max) per controller
 - [ ] P3 Max-pressure baseline: `B6_MaxPressure` in `src/controllers/b6_max_pressure.py`, registered in `CONTROLLER_REGISTRY`, routed through SafetyGuard, with tests → `results/r1/b6_mp/`
   - [x] `B6_MaxPressure` (Varaiya 2013): w_k = R_k - C_k from the shared telemetry (reward_r, cost_c), phase argmax of sum s_k max(w_k, 0) with s_k = 1,900 x lanes (x 0.60 permissive 'g'; crosswalk = 1 lane-equivalent), ties to lowest phase id; slot T_MP (override `mp_slot_s`, abbrev `tmp`, default 10 s), first evaluation at G_min; B2-style 100 m earliest-ETA preemption, no recovery, no debt; base SafetyGuard
-  - [x] `B7_DelayMP` (Liu & Gayah 2022): B6 with R_k = summed SUMO-style waiting time (< 0.1 m/s, reset on moving) of halted vehicles on the route's approach + feeder lanes; crosswalks: summed pedestrian waiting time / 6; C_k unchanged
+  - [x] `B7_DelayMP` (Liu & Gayah 2022 D-MP): B6 with both terms as delay over the last T_MP [veh*s]: R_k = sum of (queue count x dt), C_k = sum of (mean downstream jam count x dt) over the last round(T_MP/dt) steps, from the shared telemetry
   - [x] Both kept out of the M5 `CONTROLLER_NAMES`; tests in `tests/test_controllers.py` (`b6`, `b7`)
-  - [x] Scripts (`--workers 60`, no S3; not launched here): `r1_b6_mp_pilot.sh` (80), `r1_b6_mp_full.sh` (1,080), `r1_b7_dmp_pilot.sh` (80), `r1_b7_dmp_full.sh` (1,080), `r1_b6_tmp.sh` (T_MP 5 / 20 s, 160), `r1_tt_off_new.sh` (B6, B7, A3_NoR2 with tt = -1, 3,240); 2-run smoke test passed (`results/r1/b6_mp_smoke`)
+  - [x] Scripts (`--workers 60`, no S3; not launched here): `r1_b6_mp_pilot.sh` (80), `r1_b6_mp_full.sh` (1,080), `r1_b7_dmp_pilot.sh` (80), `r1_b7_dmp_full.sh` (1,080), `r1_b6_tmp.sh` (T_MP 5 / 20 s, 160), `r1_tt_off_new.sh` (B6, B7, A3_NoR2 with tt = -1, 3,240); 2-run smoke test passed (`results/r1/b6_mp_smoke`; D-MP version: `results/r1/b7_dmp_smoke`)
   - [ ] Batches launched by the user; pilot sanity check (B6 civilian delay <= B4_Greedy18s, Testbed B, V/C 0.82); export `kpi_runs_long.csv` per runs root
 - [ ] P4 Measured bound terms (n_p, Q, C_clr, L_isr) for Corollary 1
 - [ ] P5 Surrogate safety measures: override `ssm` (abbrev `ssm`, default false) → `results/r1/ssm/`

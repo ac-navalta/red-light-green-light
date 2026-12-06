@@ -493,32 +493,27 @@ def test_b6_max_pressure_4200s_safety_and_preemption(tmp_path: Path) -> None:
     assert modes.get("SMOOTH_RECOVERY", 0) == 0 and modes.get("DEBT_RECOVERY", 0) == 0
 
 
-def test_b7_delay_pressure_uses_waiting_time() -> None:
+def test_b7_dmp_integrates_both_terms_over_t_mp() -> None:
     from src.controllers import CONTROLLER_REGISTRY
     from src.controllers.b6_max_pressure import B6MaxPressureController
     from src.controllers.b7_delay_max_pressure import B7DelayMaxPressureController
-    from src.controllers.backend import VehicleSnapshot
 
     assert CONTROLLER_REGISTRY["B7_DelayMP"] is B7DelayMaxPressureController
     assert issubclass(B7DelayMaxPressureController, B6MaxPressureController)
     b7 = create_controller("B7_DelayMP", "testbed_a", use_libsumo=True)
     try:
+        assert b7._window_steps == 10  # T_MP = 10 s at a 1.0 s step
         tid = b7.all_tls_ids[0]
-        hw = b7.hardware[tid]
-        r_id = next(r for r in hw.route_ids if r not in hw.crossing_route_ids)
-        lane = hw.meta.route_to_lanes[r_id][0]
-
-        def snap(vid: str, speed: float) -> VehicleSnapshot:
-            return VehicleSnapshot(vid, "passenger", lane.rsplit("_", 1)[0], lane, 10.0, speed)
-
-        b7._update_waiting_times({"a": snap("a", 0.0), "b": snap("b", 0.05)}, 1.0)
-        b7._update_waiting_times({"a": snap("a", 0.0), "b": snap("b", 0.05)}, 1.0)
-        b7._update_waiting_times({"a": snap("a", 0.0), "b": snap("b", 2.0)}, 1.0)  # b moves: reset
-        assert b7._veh_wait_s == {"a": 3.0}
-        tel = {r_id: _tel(r_id, 2, 1.5)}
-        out = b7._pressure_telemetry(tid, tel)
-        assert out[r_id].reward_r == pytest.approx(3.0)  # summed waiting time replaces the count
-        assert out[r_id].cost_c == pytest.approx(1.5)     # C_k unchanged
+        r_id = b7.hardware[tid].route_ids[0]
+        # 12 steps: queue count q = step index, downstream jam count 0.5 every step
+        for i in range(12):
+            b7._accumulate_delays({tid: {r_id: _tel(r_id, i, 0.5)}}, 1.0)
+        out = b7._pressure_telemetry(tid, {r_id: _tel(r_id, 11, 0.5)})
+        # only the last 10 steps (q = 2..11) count: R = 65 veh*s, C = 10 x 0.5 = 5 veh*s
+        assert out[r_id].reward_r == pytest.approx(65.0)
+        assert out[r_id].cost_c == pytest.approx(5.0)
+        other = b7.hardware[tid].route_ids[1]
+        assert b7._pressure_telemetry(tid, {other: _tel(other, 3, 1.0)})[other].reward_r == 0.0
     finally:
         b7.backend.close()
 
